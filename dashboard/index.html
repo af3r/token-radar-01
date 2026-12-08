@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols, valued from launched peers</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="masthead">
+  <h1>Token Launch Radar</h1>
+  <p class="tagline">Every protocol in the sealed DefiLlama snapshot (<span id="asof"></span>) that has not
+  launched a token, ranked by what its launch would plausibly be worth — with the model, its measured
+  error, and a costed farm plan for every row. Values are a ranking, not a price target.</p>
+</header>
+
+<section id="evidence" class="card">
+  <h2>Evidence first: how this board is built, and how wrong it is</h2>
+  <p class="method">Implied value = <strong>TVL &times; category multiple &times; growth factor &times; maturity factor</strong>.
+  The category multiple is the median market-cap/TVL of launched peers in the same category, winsorized at the
+  5th–95th percentile and shrunk toward the global median (<span id="global-mult"></span>) when a category has
+  few peers. Growth is <em>1 + 0.55&middot;tanh(7-day TVL change / 45)</em>, so a one-week spike cannot hijack the
+  board. Maturity is a hump over protocol age peaking near 730 days: too new means no track record, too old
+  without a token usually means never.</p>
+  <div id="validation"></div>
+  <div id="integrity"></div>
+</section>
+
+<section class="card">
+  <div class="controls">
+    <input id="q" type="search" placeholder="Search name or slug…" aria-label="Search">
+    <select id="cat" aria-label="Category"><option value="">All categories</option></select>
+    <select id="chain" aria-label="Chain"><option value="">All chains</option></select>
+    <select id="sort" aria-label="Sort">
+      <option value="rank">Sort: implied value</option>
+      <option value="tvl">Sort: TVL</option>
+      <option value="change">Sort: 7-day change</option>
+      <option value="age">Sort: age</option>
+    </select>
+    <label class="chk"><input id="watchonly" type="checkbox"> Official watchlist only</label>
+    <span id="count" class="count"></span>
+  </div>
+  <div class="tablewrap">
+    <table id="board">
+      <thead><tr>
+        <th>#</th><th>Protocol</th><th>Category</th><th>Chains</th><th class="num">TVL</th>
+        <th class="num">Implied value</th><th class="num">Plausible range</th><th>Confidence</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="detail" class="card hidden" aria-live="polite"></section>
+
+<footer>
+  <p>Screen: a protocol counts as pre-token when the snapshot records no token for it (no CoinGecko id, no
+  symbol, no market cap) and it is not a wrapped, staked or bridged product of a traded token, not an exchange
+  house entry, and not a versioned sibling of a launched brand. The official 40-protocol watchlist is the
+  floor of this board, never its ceiling. Farm plans are research notes, not financial advice.</p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
