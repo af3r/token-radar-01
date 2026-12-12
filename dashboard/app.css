@@ -53,6 +53,15 @@ table#board tbody tr:hover { background: var(--accent-soft); }
   display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px;
   background: var(--accent); color: #fff; margin-left: 6px; vertical-align: 2px;
 }
+.range { color: var(--muted); font-size: 12.5px; }
+.verdict {
+  display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px;
+  border-radius: 9px; border: 1px solid var(--line); white-space: nowrap;
+}
+.verdict-farm { background: var(--accent); border-color: var(--accent); color: #fff; }
+.verdict-watch { background: #fdf3d8; border-color: #e3cf8f; color: var(--warn); }
+.verdict-track { background: #eef1f4; color: var(--muted); }
+#detail h2 .verdict { vertical-align: 3px; }
 .conf-high { color: var(--accent); font-weight: 600; }
 .conf-medium { color: var(--warn); }
 .conf-low { color: var(--muted); }

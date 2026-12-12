@@ -11,7 +11,8 @@
   <h1>Token Launch Radar</h1>
   <p class="tagline">Every protocol in the sealed DefiLlama snapshot (<span id="asof"></span>) that has not
   launched a token, ranked by what its launch would plausibly be worth — with the model, its measured
-  error, and a costed farm plan for every row. Values are a ranking, not a price target.</p>
+  error, a launch-propensity index and Farm / Watch / Track verdict for every row, and a costed farm
+  plan that nets its own economics. Values are a ranking, not a price target.</p>
 </header>
 
 <section id="evidence" class="card">
@@ -21,7 +22,10 @@
   5th–95th percentile and shrunk toward the global median (<span id="global-mult"></span>) when a category has
   few peers. Growth is <em>1 + 0.55&middot;tanh(7-day TVL change / 45)</em>, so a one-week spike cannot hijack the
   board. Maturity is a hump over protocol age peaking near 730 days: too new means no track record, too old
-  without a token usually means never.</p>
+  without a token usually means never. A second layer then asks how likely a launch is at all: the
+  launch-propensity index is the share of similar-age, same-category protocols that already record a
+  token, and expected value (implied &times; index) drives each row&rsquo;s Farm / Watch / Track
+  verdict — the ranking key itself never uses it.</p>
   <div id="validation"></div>
   <div id="integrity"></div>
 </section>
@@ -31,8 +35,16 @@
     <input id="q" type="search" placeholder="Search name or slug…" aria-label="Search">
     <select id="cat" aria-label="Category"><option value="">All categories</option></select>
     <select id="chain" aria-label="Chain"><option value="">All chains</option></select>
+    <select id="verdict" aria-label="Verdict">
+      <option value="">All verdicts</option>
+      <option value="Farm">Farm</option>
+      <option value="Watch">Watch</option>
+      <option value="Track">Track</option>
+    </select>
     <select id="sort" aria-label="Sort">
       <option value="rank">Sort: implied value</option>
+      <option value="expected">Sort: expected value</option>
+      <option value="propensity">Sort: propensity index</option>
       <option value="tvl">Sort: TVL</option>
       <option value="change">Sort: 7-day change</option>
       <option value="age">Sort: age</option>
@@ -43,8 +55,9 @@
   <div class="tablewrap">
     <table id="board">
       <thead><tr>
-        <th>#</th><th>Protocol</th><th>Category</th><th>Chains</th><th class="num">TVL</th>
-        <th class="num">Implied value</th><th class="num">Plausible range</th><th>Confidence</th>
+        <th># (range)</th><th>Protocol</th><th>Category</th><th>Chains</th><th class="num">TVL</th>
+        <th class="num">Implied value</th><th class="num">Plausible range</th>
+        <th class="num">Propensity</th><th class="num">Expected</th><th>Verdict</th><th>Confidence</th>
       </tr></thead>
       <tbody></tbody>
     </table>

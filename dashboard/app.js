@@ -1,6 +1,9 @@
 // Token Launch Radar dashboard. Pure static: all data arrives in
 // window.RADAR (data.js, written by main.ts from the same board the gate
 // checks). No network, no libraries; the one chart is hand-drawn SVG.
+// The board ranks by implied value; a second layer (launch-propensity
+// index x implied value = expected value) drives the Farm / Watch / Track
+// verdict on every row without moving the ranking key.
 (function () {
   'use strict';
   var R = window.RADAR;
@@ -19,6 +22,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+  function pct(x) { return Math.round(x * 100) + '%'; }
 
   $('asof').textContent = R.as_of;
   $('global-mult').textContent = R.global_multiple.toFixed(3);
@@ -32,6 +36,38 @@
   vhtml += '</table><p class="big">Pooled held-out median error: <strong>' + R.median_error_pct.toFixed(1) +
     '%</strong>. Treat every value below as a ranking with a wide band around it — the plausible range on ' +
     'each row is the honest number, the point value is just the sort key.</p>';
+
+  // --- Evidence: factor ablation in the same held-out frame. ---
+  vhtml += '<h3>Factor ablation (same held-out split, pooled)</h3>' +
+    '<table><tr><th>Variant</th><th>Median error</th><th>Why it stays or goes</th></tr>';
+  R.ablation.forEach(function (a) {
+    vhtml += '<tr><td>' + esc(a.variant) + '</td><td>' + a.median_error_pct.toFixed(1) +
+      '%</td><td>' + esc(a.note) + '</td></tr>';
+  });
+  vhtml += '</table><p>Every variant sits within about a point of the others: the growth and maturity ' +
+    'factors earn their place by ordering the board (momentum, age shape), not by shrinking error, and ' +
+    'the chain factor was tested and rejected on this evidence rather than assumed.</p>';
+
+  // --- Evidence: launch-propensity index and its held-out consistency. ---
+  vhtml += '<h3>Launch-propensity index (second layer: verdicts, not ranking)</h3>' +
+    '<p>Among snapshot protocols with a recorded listing date (derivative categories and exchange ' +
+    'house entries excluded), the share that already record a token, by how long DefiLlama has ' +
+    'tracked them:</p><table><tr><th>Tracked age</th><th>Already launched</th><th>Protocols</th></tr>';
+  R.propensity_bands.forEach(function (b) {
+    vhtml += '<tr><td>' + esc(b.label) + '</td><td>' + b.launched_share_pct.toFixed(1) +
+      '%</td><td>' + b.n + '</td></tr>';
+  });
+  var vc = {};
+  R.verdict_counts.forEach(function (v) { vc[v.verdict] = v.count; });
+  vhtml += '</table><p>Each row&rsquo;s index is its age-band &times; category launched share, shrunk ' +
+    'toward the age-band rate. It is a cross-sectional index — &ldquo;protocols like this have usually ' +
+    'launched by now&rdquo; — not a life-table probability: the snapshot records no launch dates. ' +
+    'Fitted on one half of the universe and checked on the other, the worst age-band deviation was ' +
+    R.propensity_holdout_max_deviation_pp.toFixed(1) + ' percentage points, so read the index as a ' +
+    'coarse tilt. Expected value = implied value &times; index; the verdict is <strong>Farm</strong> ' +
+    'when expected value is at least $8M with index at least 30%, <strong>Watch</strong> at $1.5M ' +
+    'expected or 45% index, else <strong>Track</strong> — this board: ' + (vc.Farm || 0) + ' Farm, ' +
+    (vc.Watch || 0) + ' Watch, ' + (vc.Track || 0) + ' Track. The ranking itself never uses the index.</p>';
   $('validation').innerHTML = vhtml;
 
   // --- Integrity strip: all 758 protocols accounted for, drawn as SVG. ---
@@ -83,15 +119,19 @@
   function currentRows() {
     var q = $('q').value.trim().toLowerCase();
     var cat = $('cat').value, chain = $('chain').value, watch = $('watchonly').checked;
+    var verdict = $('verdict').value;
     var out = rows.filter(function (r) {
       if (cat && r.detail.category !== cat) return false;
       if (chain && r.detail.chains.indexOf(chain) < 0) return false;
       if (watch && !r.detail.watchlist) return false;
+      if (verdict && r.detail.verdict !== verdict) return false;
       if (q && r.name.toLowerCase().indexOf(q) < 0 && r.slug.indexOf(q) < 0) return false;
       return true;
     });
     var sort = $('sort').value;
     out.sort(function (a, b) {
+      if (sort === 'expected') return b.detail.expected_usd - a.detail.expected_usd;
+      if (sort === 'propensity') return b.detail.propensity - a.detail.propensity;
       if (sort === 'tvl') return b.detail.tvl_usd - a.detail.tvl_usd;
       if (sort === 'change') return (b.detail.change_7d || -1e9) - (a.detail.change_7d || -1e9);
       if (sort === 'age') return (b.detail.age_days || -1) - (a.detail.age_days || -1);
@@ -105,11 +145,16 @@
     var html = '';
     out.forEach(function (r) {
       var d = r.detail;
-      html += '<tr data-slug="' + esc(r.slug) + '"><td>' + r.rank + '</td><td><strong>' + esc(r.name) + '</strong>' +
+      html += '<tr data-slug="' + esc(r.slug) + '"><td>' + r.rank +
+        '<span class="range"> (' + d.rank_lo + '&ndash;' + d.rank_hi + ')</span></td><td><strong>' +
+        esc(r.name) + '</strong>' +
         (d.watchlist ? '<span class="badge">watchlist</span>' : '') + '</td><td>' + esc(d.category) + '</td><td>' +
         esc(d.chains.slice(0, 3).join(', ')) + (d.chains.length > 3 ? ' +' + (d.chains.length - 3) : '') + '</td>' +
         '<td class="num">' + money(d.tvl_usd) + '</td><td class="num"><strong>' + money(r.implied_value_usd) + '</strong></td>' +
         '<td class="num">' + money(d.low_usd) + ' – ' + money(d.high_usd) + '</td>' +
+        '<td class="num">' + pct(d.propensity) + '</td>' +
+        '<td class="num">' + money(d.expected_usd) + '</td>' +
+        '<td><span class="verdict verdict-' + d.verdict.toLowerCase() + '">' + d.verdict + '</span></td>' +
         '<td class="conf-' + d.confidence + '">' + d.confidence + ' (' + d.peers + ' peers)</td></tr>';
     });
     tbody.innerHTML = html;
@@ -131,10 +176,15 @@
     var steps = r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('');
     $('detail').innerHTML =
       '<button class="close" id="dclose">Close</button>' +
-      '<h2>#' + r.rank + ' ' + esc(r.name) + (d.watchlist ? ' <span class="badge">official watchlist</span>' : '') + '</h2>' +
+      '<h2>#' + r.rank + ' ' + esc(r.name) + (d.watchlist ? ' <span class="badge">official watchlist</span>' : '') +
+      ' <span class="verdict verdict-' + d.verdict.toLowerCase() + '">' + d.verdict + '</span></h2>' +
       '<div class="kv">' +
       field('Implied value', money(r.implied_value_usd)) +
       field('Plausible range', money(d.low_usd) + ' – ' + money(d.high_usd)) +
+      field('Rank range', '#' + d.rank_lo + ' – #' + d.rank_hi) +
+      field('Launch-propensity index', pct(d.propensity)) +
+      field('Expected value', money(d.expected_usd)) +
+      field('Verdict', d.verdict) +
       field('TVL', money(d.tvl_usd)) +
       field('Category', esc(d.category)) +
       field('Category multiple', d.multiple.toFixed(3) + ' (' + d.peers + ' launched peers)') +
@@ -147,14 +197,22 @@
       ' category multiple &times; ' + d.growth.toFixed(3) + ' growth &times; ' + d.maturity.toFixed(3) +
       ' maturity &asymp; ' + money(r.implied_value_usd) + '. The range applies the pooled held-out error ' +
       'from the evidence section: half the launched peers landed within ' + R.median_error_pct.toFixed(0) +
-      '% of this model, so read the band, not the point.</p>' +
+      '% of this model, so read the band, not the point. The band widens as the category thins out, ' +
+      'and the rank range re-ranks the whole board at every row&rsquo;s band edges — a deterministic ' +
+      'interval bound, not a bootstrap.</p>' +
+      '<p>Second layer: protocols of this tracked age and category record a token ' + pct(d.propensity) +
+      ' of the time in the snapshot (shrunk toward the age-band rate), so the expected value is ' +
+      money(r.implied_value_usd) + ' &times; ' + pct(d.propensity) + ' &asymp; ' + money(d.expected_usd) +
+      ', which earns the <strong>' + d.verdict + '</strong> verdict under the thresholds stated in the ' +
+      'evidence section. The farm plan below ends with the net-value arithmetic under stated ' +
+      'assumptions.</p>' +
       '<h3>Farm plan</h3><ol>' + steps + '</ol>';
     $('detail').classList.remove('hidden');
     $('dclose').addEventListener('click', function () { $('detail').classList.add('hidden'); });
     $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  ['q', 'cat', 'chain', 'sort', 'watchonly'].forEach(function (id) {
+  ['q', 'cat', 'chain', 'sort', 'verdict', 'watchonly'].forEach(function (id) {
     $(id).addEventListener('input', render);
     $(id).addEventListener('change', render);
   });
