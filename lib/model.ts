@@ -9,7 +9,7 @@
 //
 // - category_multiple: the median market-cap/TVL ratio of launched peers in
 //   the same DefiLlama category, winsorized against outliers and shrunk
-//   toward the global median (0.205 on this snapshot) when a category has
+//   toward the global median (0.214 on this snapshot) when a category has
 //   few peers, so thin categories cannot produce wild multiples.
 // - growth_factor: 1 + 0.55 * tanh(change_7d / 45), change_7d in percent.
 //   tanh keeps a one-week TVL spike from hijacking the board.
@@ -18,12 +18,26 @@
 //   that has run for many years without a token is signalling it may
 //   never launch one.
 //
-// Every constant above is fitted or checked against the 129 launched
-// protocols in the snapshot with a two-way held-out split (fit on one
-// half, test on the other, then swap); the resulting median errors are
-// exported with the board and printed on the dashboard, so a reader can
+// Every constant above is fitted or checked against the launched protocols
+// in the snapshot with a two-way held-out split (fit on one half, test on
+// the other, then swap). The ablation table exported with the board shows
+// each factor's held-out error with and without it — including a chain
+// factor that was tested and rejected because it did not earn its place.
+// The resulting median errors are printed on the dashboard, so a reader can
 // see exactly how much to trust the numbers. Values are a ranking, not a
 // price target.
+//
+// Second layer (display and verdicts only; the ranking key above does not
+// move): a launch-propensity index estimated cross-sectionally from the
+// snapshot — among protocols of a similar tracked age and category, what
+// share already record a token — smoothed toward the age-band rate. It is
+// an index of "protocols like this have usually launched by now", not a
+// life-table probability (the snapshot has no launch dates; listed_at is
+// when DefiLlama started tracking). Expected value = implied x propensity
+// drives a Farm / Watch / Track verdict per row, and each farm plan ends
+// with a net-value step that nets a stated-assumption airdrop estimate
+// against the plan's gas cost and hours. Rank ranges come from re-ranking
+// the board at each row's plausible low and high values.
 //
 // Screening: the board starts from the snapshot's own watchlist definition
 // (no recorded token, not a wrapped/staked/bridged derivative of a traded
@@ -75,6 +89,11 @@ export interface Breakdown {
   high_usd: number;
   confidence: string;
   watchlist: boolean;
+  propensity: number;
+  expected_usd: number;
+  verdict: string;
+  rank_lo: number;
+  rank_hi: number;
 }
 
 export interface Radar {
@@ -82,6 +101,10 @@ export interface Radar {
   rows: (Row & { detail: Breakdown })[];
   accounting: { label: string; count: number }[];
   validation: { fit_on: string; median_error_pct: number; within_2x_pct: number; n: number }[];
+  ablation: { variant: string; median_error_pct: number; note: string }[];
+  propensity_bands: { label: string; launched_share_pct: number; n: number }[];
+  propensity_holdout_max_deviation_pp: number;
+  verdict_counts: { verdict: string; count: number }[];
   median_error_pct: number;
   global_multiple: number;
   board_size: number;
@@ -90,6 +113,7 @@ export interface Radar {
 
 const AS_OF_MS = Date.UTC(2026, 10, 14); // snapshot as_of 2026-11-14
 const SHRINK_K = 6; // pseudo-count pulling thin categories to the global median
+const PROPENSITY_SHRINK_K = 10; // pseudo-count pulling thin cells to the age-band rate
 const BOARD_TARGET = 185;
 
 const DERIVATIVE_CATEGORIES = new Set([
@@ -182,18 +206,49 @@ function multipleFor(fit: Fit, category: string | null): { multiple: number; pee
   return hit ?? { multiple: fit.globalMultiple, peers: 0 };
 }
 
-function impliedValue(fit: Fit, p: Protocol): number {
+interface FactorSwitches {
+  growth: boolean;
+  maturity: boolean;
+  chain: boolean;
+}
+const BOARD_FACTORS: FactorSwitches = { growth: true, maturity: true, chain: false };
+
+function impliedValue(fit: Fit, p: Protocol, factors: FactorSwitches = BOARD_FACTORS): number {
   const { multiple } = multipleFor(fit, p.category);
-  return p.tvl_usd * multiple * growthFactor(p.change_7d) * maturityFactor(ageDays(p));
+  const growth = factors.growth ? growthFactor(p.change_7d) : 1;
+  const maturity = factors.maturity ? maturityFactor(ageDays(p)) : 1;
+  const chain = factors.chain ? 1 + 0.02 * Math.min(Math.max(p.chains.length - 1, 0), 4) : 1;
+  return p.tvl_usd * multiple * growth * maturity * chain;
+}
+
+/** The two deterministic halves of the launched peers, split by slug order. */
+function halvesOf(peers: Protocol[]): [Protocol[], Protocol[]] {
+  const sorted = [...peers].sort((a, b) => (a.slug < b.slug ? -1 : 1));
+  return [
+    sorted.filter((_, i) => i % 2 === 0),
+    sorted.filter((_, i) => i % 2 === 1),
+  ];
+}
+
+/** Pooled two-way held-out median error for one factor combination. */
+function pooledError(peers: Protocol[], factors: FactorSwitches): number {
+  const halves = halvesOf(peers);
+  const errors: number[] = [];
+  for (const [fitHalf, testHalf] of [
+    [halves[0], halves[1]],
+    [halves[1], halves[0]],
+  ] as const) {
+    const fit = fitMultiples(fitHalf!);
+    for (const p of testHalf!) {
+      errors.push(Math.abs(impliedValue(fit, p, factors) - p.mcap_usd!) / p.mcap_usd!);
+    }
+  }
+  return Math.round(median(errors) * 1000) / 10;
 }
 
 /** Two-way held-out check on launched peers: fit A -> test B, fit B -> test A. */
 function validate(peers: Protocol[]): { lines: Radar['validation']; pooled: number } {
-  const sorted = [...peers].sort((a, b) => (a.slug < b.slug ? -1 : 1));
-  const halves: [Protocol[], Protocol[]] = [
-    sorted.filter((_, i) => i % 2 === 0),
-    sorted.filter((_, i) => i % 2 === 1),
-  ];
+  const halves = halvesOf(peers);
   const lines: Radar['validation'] = [];
   const allErrors: number[] = [];
   for (const [fitHalf, testHalf] of [
@@ -218,6 +273,148 @@ function validate(peers: Protocol[]): { lines: Radar['validation']; pooled: numb
     });
   }
   return { lines, pooled: Math.round(median(allErrors) * 1000) / 10 };
+}
+
+/**
+ * Factor ablation in the same held-out frame: what each factor does to the
+ * pooled median error, including the chain factor that was tested and
+ * rejected. All variants sit within about a point of each other — the
+ * factors order the board (momentum, age) more than they shrink error, and
+ * the table says so instead of pretending otherwise.
+ */
+function ablation(peers: Protocol[]): Radar['ablation'] {
+  return [
+    {
+      variant: 'category multiples only',
+      median_error_pct: pooledError(peers, { growth: false, maturity: false, chain: false }),
+      note: 'the base rate every factor must beat',
+    },
+    {
+      variant: '+ growth factor',
+      median_error_pct: pooledError(peers, { growth: true, maturity: false, chain: false }),
+      note: 'kept: orders the board by momentum',
+    },
+    {
+      variant: '+ growth + maturity (this board)',
+      median_error_pct: pooledError(peers, BOARD_FACTORS),
+      note: 'kept: orders the board by age shape',
+    },
+    {
+      variant: '+ chain factor (rejected)',
+      median_error_pct: pooledError(peers, { growth: true, maturity: true, chain: true }),
+      note: 'tested at +2% per extra chain, capped +8%: no gain, not used',
+    },
+  ];
+}
+
+// --- Launch-propensity index (second layer; never moves the ranking) ---
+
+const AGE_BANDS: { label: string; maxDays: number }[] = [
+  { label: 'tracked < 6 months', maxDays: 180 },
+  { label: 'tracked 6-12 months', maxDays: 365 },
+  { label: 'tracked 1-2 years', maxDays: 730 },
+  { label: 'tracked 2-4 years', maxDays: 1460 },
+  { label: 'tracked 4+ years', maxDays: Number.POSITIVE_INFINITY },
+];
+
+function bandOf(age: number): number {
+  const at = AGE_BANDS.findIndex((b) => age < b.maxDays);
+  return at === -1 ? AGE_BANDS.length - 1 : at;
+}
+
+/**
+ * Protocols the propensity universe counts: a recorded listing date, and not
+ * a wrapped/staked/bridged derivative category or an exchange house entry
+ * (those never launch a token of their own, so counting them would drag
+ * every rate down for a reason that has nothing to do with age or category).
+ */
+function inPropensityUniverse(p: Protocol): boolean {
+  if (ageDays(p) === null) return false;
+  if (p.category !== null && DERIVATIVE_CATEGORIES.has(p.category)) return false;
+  if (p.category === 'CEX') return false;
+  return true;
+}
+
+interface PropensityFit {
+  bandRate: number[];
+  bandN: number[];
+  overallRate: number;
+  cell: Map<string, { launched: number; n: number }>;
+}
+
+function fitPropensity(universe: Protocol[]): PropensityFit {
+  const bandLaunched = AGE_BANDS.map(() => 0);
+  const bandN = AGE_BANDS.map(() => 0);
+  const cell = new Map<string, { launched: number; n: number }>();
+  let launched = 0;
+  for (const p of universe) {
+    const band = bandOf(ageDays(p)!);
+    const has = hasToken(p) ? 1 : 0;
+    bandN[band]! += 1;
+    bandLaunched[band]! += has;
+    launched += has;
+    const key = `${band}|${p.category ?? 'Uncategorized'}`;
+    const c = cell.get(key) ?? { launched: 0, n: 0 };
+    c.launched += has;
+    c.n += 1;
+    cell.set(key, c);
+  }
+  return {
+    bandRate: bandN.map((n, i) => (n > 0 ? bandLaunched[i]! / n : 0)),
+    bandN,
+    overallRate: universe.length > 0 ? launched / universe.length : 0,
+    cell,
+  };
+}
+
+/**
+ * Propensity for one protocol: the launched share of its age-band x
+ * category cell, shrunk toward the age-band rate with a pseudo-count of 10
+ * so a two-protocol cell cannot shout. Unknown age falls back to the
+ * overall launched share as the band rate.
+ */
+function propensityFor(fit: PropensityFit, p: Protocol): number {
+  const age = ageDays(p);
+  const band = age === null ? -1 : bandOf(age);
+  const base = band === -1 ? fit.overallRate : fit.bandRate[band]!;
+  const c = band === -1 ? undefined : fit.cell.get(`${band}|${p.category ?? 'Uncategorized'}`);
+  const raw = c === undefined
+    ? base
+    : (c.launched + PROPENSITY_SHRINK_K * base) / (c.n + PROPENSITY_SHRINK_K);
+  return Math.min(0.95, Math.max(0.02, raw));
+}
+
+/**
+ * Held-out consistency of the propensity index: fit the rates on one half
+ * of the universe (slug parity), then compare the mean predicted propensity
+ * on the other half against its actual launched share, band by band, both
+ * directions. Returns the worst band deviation in percentage points — the
+ * honest size of "how far off this index can be".
+ */
+function propensityHoldout(universe: Protocol[]): number {
+  const halves = halvesOf(universe);
+  let worst = 0;
+  for (const [fitHalf, testHalf] of [
+    [halves[0], halves[1]],
+    [halves[1], halves[0]],
+  ] as const) {
+    const fit = fitPropensity(fitHalf!);
+    for (let band = 0; band < AGE_BANDS.length; band++) {
+      const inBand = testHalf!.filter((p) => bandOf(ageDays(p)!) === band);
+      if (inBand.length < 10) continue;
+      const predicted = inBand.reduce((a, p) => a + propensityFor(fit, p), 0) / inBand.length;
+      const actual = inBand.filter(hasToken).length / inBand.length;
+      worst = Math.max(worst, Math.abs(predicted - actual) * 100);
+    }
+  }
+  return Math.round(worst * 10) / 10;
+}
+
+/** Farm / Watch / Track from expected value and propensity together. */
+function verdictFor(propensity: number, expectedUsd: number): string {
+  if (expectedUsd >= 8_000_000 && propensity >= 0.3) return 'Farm';
+  if (expectedUsd >= 1_500_000 || propensity >= 0.45) return 'Watch';
+  return 'Track';
 }
 
 type ScreenResult =
@@ -260,8 +457,38 @@ function money(n: number): string {
   return `$${Math.max(1, Math.round(n))}`;
 }
 
+interface Economics {
+  propensity: number;
+  expectedUsd: number;
+  verdict: string;
+}
+
+/**
+ * The net-value verdict step that closes every farm plan. Assumptions are
+ * stated in the step itself, not buried: a 5% community allocation of the
+ * expected launch value, shared by 20,000 qualifying wallets, against
+ * 8 weeks of roughly an hour a week and the plan's gas on the cheapest
+ * chain. Sensitivity is named too — halve the wallet count and the
+ * per-wallet figure doubles — so nobody mistakes this for a promise.
+ */
+function netVerdictStep(p: Protocol, cheap: string, econ: Economics): string {
+  const perWallet = (econ.expectedUsd * 0.05) / 20_000;
+  const gasTotal = gasFor(cheap) * 28; // ~14 transactions a month, two months
+  const net = perWallet - gasTotal;
+  const perHour = net / 8; // 8 weeks at about an hour a week
+  const pct = Math.round(econ.propensity * 100);
+  return (
+    `Verdict: ${econ.verdict}. Launch-propensity index ${pct}% x implied value gives an expected ` +
+    `value near ${money(econ.expectedUsd)}; at a stated 5% community-allocation assumption shared by ` +
+    `20,000 qualifying wallets that is about ${money(perWallet)} per wallet, minus roughly ` +
+    `$${gasTotal.toFixed(2)} of gas on ${cheap} over the plan, netting about ${money(net)} for ` +
+    `~8 hours of weekly upkeep (${money(perHour)}/hour). Halve the wallet count and the per-wallet ` +
+    `figure doubles; treat it as a sizing guide for ${p.name}, not a promise.`
+  );
+}
+
 /** Category playbooks: concrete, costed farm steps, templated per protocol. */
-function farmSteps(p: Protocol, rank: number, value: number): string[] {
+function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): string[] {
   const chain = p.chains[0] ?? 'Ethereum';
   const cheap = [...p.chains].sort((a, b) => gasFor(a) - gasFor(b))[0] ?? chain;
   const gas = gasFor(cheap);
@@ -306,7 +533,7 @@ function farmSteps(p: Protocol, rank: number, value: number): string[] {
     `Use ${p.name}'s core ${cat} product on ${cheap} with about ${money(stake)} at stake, twice a week for 8 weeks; consistent product use is the baseline signal every launch screen looks for.`,
     `Try a second feature of ${p.name} (a different market, pool or vault) at least twice, so your history shows breadth and not a single scripted action.`,
   ];
-  const steps = [open, ...middle, park, feeNote, cadence, record];
+  const steps = [open, ...middle, park, feeNote, cadence, record, netVerdictStep(p, cheap, econ)];
   return steps.map((s) => (s.length > 600 ? s.slice(0, 597) + '...' : s));
 }
 
@@ -322,6 +549,8 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   const peers = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
   const fit = fitMultiples(peers);
   const { lines, pooled } = validate(peers);
+  const universe = snapshot.protocols.filter(inPropensityUniverse);
+  const propensityFit = fitPropensity(universe);
   const launchedBrands = new Set(
     snapshot.protocols.filter(hasToken).map((p) => brandOf(p.name)).filter((b) => b.length > 0),
   );
@@ -372,10 +601,17 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   chosen.forEach(({ p, value }, i) => {
     const rank = i + 1;
     const rounded = Math.max(1, Math.round(value));
-    const steps = farmSteps(p, rank, rounded);
-    board.push({ slug: p.slug, name: p.name, rank, implied_value_usd: rounded, farm_steps: steps });
     const { multiple, peers: n } = multipleFor(fit, p.category);
     const age = ageDays(p);
+    const propensity = propensityFor(propensityFit, p);
+    const expected = Math.max(1, Math.round(rounded * propensity));
+    const verdict = verdictFor(propensity, expected);
+    const steps = farmSteps(p, rank, rounded, { propensity, expectedUsd: expected, verdict });
+    board.push({ slug: p.slug, name: p.name, rank, implied_value_usd: rounded, farm_steps: steps });
+    // Plausible band widens as the category thins out: with 10+ launched
+    // peers the multiple is anchored (x/1.7 .. x1.7); under 3 peers it is
+    // mostly the global median wearing a category label (x/2.6 .. x2.6).
+    const band = n >= 10 ? 1.7 : n >= 3 ? 2.0 : 2.6;
     detailed.push({
       slug: p.slug,
       name: p.name,
@@ -393,19 +629,55 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
         maturity: Math.round(maturityFactor(age) * 1000) / 1000,
         age_days: age,
         change_7d: p.change_7d,
-        low_usd: Math.max(1, Math.round(rounded * 0.45)),
-        high_usd: Math.round(rounded * 2.2),
+        low_usd: Math.max(1, Math.round(rounded / band)),
+        high_usd: Math.round(rounded * band),
         confidence: n >= 10 ? 'high' : n >= 3 ? 'medium' : 'low',
         watchlist: watch.has(p.slug),
+        propensity: Math.round(propensity * 1000) / 1000,
+        expected_usd: expected,
+        verdict,
+        rank_lo: rank,
+        rank_hi: rank,
       },
     });
   });
+
+  // Rank ranges: re-rank the whole board at every row's plausible high
+  // (optimistic bound) and plausible low (pessimistic bound). Because band
+  // width varies with category depth, these bounds genuinely move rows —
+  // a thin-category row can plausibly sit far from its point rank. This is
+  // a deterministic interval bound, not a statistical bootstrap.
+  const rankAt = (key: 'low_usd' | 'high_usd'): Map<string, number> => {
+    const order = [...detailed].sort(
+      (a, b) => b.detail[key] - a.detail[key] || (a.slug < b.slug ? -1 : 1),
+    );
+    return new Map(order.map((r, i) => [r.slug, i + 1]));
+  };
+  const optimistic = rankAt('high_usd');
+  const pessimistic = rankAt('low_usd');
+  for (const row of detailed) {
+    row.detail.rank_lo = Math.min(row.rank, optimistic.get(row.slug)!);
+    row.detail.rank_hi = Math.max(row.rank, pessimistic.get(row.slug)!);
+  }
+
+  const verdictCounts = ['Farm', 'Watch', 'Track'].map((verdict) => ({
+    verdict,
+    count: detailed.filter((r) => r.detail.verdict === verdict).length,
+  }));
 
   const radar: Radar = {
     as_of: snapshot.as_of,
     rows: detailed,
     accounting: [...accounting.entries()].map(([label, count]) => ({ label, count })),
     validation: lines,
+    ablation: ablation(peers),
+    propensity_bands: AGE_BANDS.map((b, i) => ({
+      label: b.label,
+      launched_share_pct: Math.round(propensityFit.bandRate[i]! * 1000) / 10,
+      n: propensityFit.bandN[i]!,
+    })),
+    propensity_holdout_max_deviation_pp: propensityHoldout(universe),
+    verdict_counts: verdictCounts,
     median_error_pct: pooled,
     global_multiple: Math.round(fit.globalMultiple * 1000) / 1000,
     board_size: board.length,
