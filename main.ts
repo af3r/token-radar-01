@@ -5,7 +5,9 @@
 //   node main.ts --input <snapshot.json|dir> [--output <dir>]
 //
 // Reads the sealed DefiLlama snapshot, scores every pre-token protocol with
-// the model in lib/model.ts, then writes into the output directory:
+// the model in lib/model.ts (implied value for the ranking; a second
+// propensity/expected-value layer for the Farm / Watch / Track verdicts),
+// then writes into the output directory:
 //   board.json    the ranked board the gate checks
 //   data.js       the same board plus model detail, for the dashboard
 //   dashboard/    a copy of this repository's static dashboard
