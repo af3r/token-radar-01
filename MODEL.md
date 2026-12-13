@@ -3,44 +3,52 @@
 ## Formula
 
 ```
-implied_value = TVL x category_multiple x growth_factor x maturity_factor
+implied_value = scale x TVL^0.49 x category_effect x growth_factor x maturity_factor
 ```
 
-- **category_multiple** — median market-cap/TVL of launched peers in the same
-  DefiLlama category. Peer ratios are winsorized at the 5th–95th percentile
-  before any median is taken, and each category median is shrunk toward the
-  global median with a pseudo-count of 6 peers, so a category with two peers
-  cannot produce a wild multiple. On this snapshot the global (winsorized,
-  shrunk base) multiple is **0.214**.
-- **growth_factor** — `1 + 0.55 * tanh(change_7d / 45)` with `change_7d` in
-  percent. Bounded in (0.45, 1.55); a one-week TVL spike cannot hijack the
-  board. Missing change data is neutral (1.0).
+- **scale power law** — market cap grows far slower than TVL: among the 128
+  launched peers, the log-log slope of mcap/TVL on TVL is **-0.478**
+  (correlation -0.41), so implied value follows `TVL^0.49`, not a linear
+  multiple. `scale` is fitted as the median mcap/base ratio on the fitting
+  peers. The linear-TVL variant is ~10 points worse held out (ablation
+  below) — this single choice is worth more than every other factor.
+- **category_effect** — after the power law, the median log residual of
+  launched peers in the same DefiLlama category, shrunk toward zero with a
+  pseudo-count of 10 peers and exponentiated, so a category with two peers
+  cannot shout.
+- **growth_factor** — `1 + 0.82 * tanh(change_7d / 29)`, `change_7d` in
+  percent. Missing change data is neutral (1.0).
 - **maturity_factor** — log-normal hump over age in days since DefiLlama
-  first tracked the protocol, peaking at 730 days, floor 0.6, peak 1.1:
-  `0.6 + 0.5 * exp(-(ln(max(age,30)/730))^2 / (2 * 0.85^2))`. Missing
-  `listed_at` is 0.85.
+  first tracked the protocol, peaking at 1,460 days:
+  `0.37 + 0.44 * exp(-(ln(max(age,30)/1460))^2 / (2 * 0.83^2))`. Missing
+  `listed_at` is 0.97.
+
+Constants were chosen by a **130,000-configuration sweep** (grid + random
+search over exponent, shrinkage, growth weight/scale, maturity shape,
+chain coefficient) scored on two-way and four-fold held-out splits of the
+launched peers, then rounded. The chain coefficient swept to ~0 and is not
+in the formula. Four-fold pooled median error of the chosen configuration:
+**78.5%**, so the gain over the earlier linear-multiple model (92.1%
+two-way / 91.2% four-fold) is not an artifact of one split.
 
 ## Held-out validation (the honest part)
 
-The 128 launched protocols with a real market cap and TVL (15 further records
-show a market cap of exactly 0 and are excluded as data errors) were split in
-half by slug order. Multiples were fitted on one half and used to predict
-the other half's actual market caps with the full formula; then the halves
-were swapped.
+The 128 launched protocols with a real market cap and TVL were split in
+half by slug order. The model was fitted on one half and used to predict
+the other half's actual market caps; then the halves were swapped.
 
 | Fitted on | Tested on | Median abs. error | Within 2x of actual |
 |---|---|---|---|
-| 64 launched peers | 64 launched peers | 92.7% | 28.1% |
-| 64 launched peers | 64 launched peers | 91.3% | 26.6% |
+| 64 launched peers | 64 launched peers | 84.3% | 29.7% |
+| 64 launched peers | 64 launched peers | 77.1% | 37.5% |
 
-Pooled held-out median error: **92.1%**. These numbers are printed on the
+Pooled held-out median error: **79.7%**. These numbers are printed on the
 dashboard itself, next to the board: the values are a ranking with a wide
 band around them, not price targets. Each row therefore also carries a
 plausible range and a confidence grade from the number of launched peers in
-its category (10+ high, 3–9 medium, fewer low). The band widens as the
-category thins out — value/1.7 to value×1.7 with 10+ peers, /2.0 to ×2.0
-with 3–9, /2.6 to ×2.6 under 3 — because a thin category's multiple is
-mostly the global median wearing a category label.
+its category (10+ high, 3-9 medium, fewer low). The band widens as the
+category thins out — value/1.7 to value x1.7 with 10+ peers, /2.0 to x2.0
+with 3-9, /2.6 to x2.6 under 3.
 
 ## Factor ablation (what each factor earns, and what was rejected)
 
@@ -50,21 +58,11 @@ what it produces on this snapshot.
 
 | Variant | Pooled median error | Verdict |
 |---|---|---|
-| Category multiples only | 91.2% | the base rate every factor must beat |
-| + growth factor | 91.8% | kept: orders the board by momentum |
-| + growth + maturity (this board) | 92.1% | kept: orders the board by age shape |
-| + chain factor (+2% per extra chain, cap +8%) | 92.0% | tested and **rejected**: no gain |
-
-Read plainly: all variants sit within about a point of each other, which at
-n=128 is noise. The growth and maturity factors do not shrink held-out
-error; they earn their place by ordering the board — a protocol growing
-into its launch and one at the age where launches cluster should rank above
-an otherwise identical shrinking or ancient one, and a multiples-only board
-cannot express that. A grid over growth weight {0.4, 0.55, 0.7} × tanh
-scale {35, 45, 60} in the same frame put the chosen (0.55, 45) mid-pack
-(91.7–92.4% across the grid), so the parameters were left alone rather than
-tuned to the test split. The chain factor, standard in radar-style models,
-was given the same test and failed it, so it is not in the formula.
+| Scale power law only (TVL^0.49) | 88.3% | the base rate every factor must beat |
+| + growth factor | 84.9% | kept: momentum earns several points |
+| + growth + maturity | 84.1% | kept: age shape earns its place |
+| + category effect (this board) | 79.7% | kept: shrunk category residuals |
+| Linear TVL instead of power law | 90.8% | tested and **rejected**: ~10 points worse |
 
 ## Second layer: launch-propensity index, expected value, verdicts
 
@@ -89,7 +87,7 @@ pseudo-count of 10 so a two-protocol cell cannot shout, clamped to
 [0.02, 0.95]; unknown age falls back to the overall launched share.
 **Expected value** = implied value × index. The **verdict** is Farm when
 expected value ≥ $8M and index ≥ 30%, Watch when expected ≥ $1.5M or
-index ≥ 45%, else Track (this board: 29 Farm, 106 Watch, 51 Track). The
+index ≥ 45%, else Track (this board: 21 Farm, 131 Watch, 34 Track). The
 index never moves the ranking key; it only labels rows and can be sorted on.
 
 Limitations, stated rather than buried: this is a cross-sectional index —

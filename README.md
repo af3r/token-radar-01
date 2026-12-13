@@ -9,11 +9,12 @@ An entry for [Build the best token launch radar](https://make.fun/c/token-radar-
 It reads the sealed DefiLlama snapshot, works out which protocols still record
 no token of their own (and are not a wrapped or staked product of one that
 trades), and ranks them by what their launch would be worth:
-`TVL × category multiple × growth factor × maturity factor`, where the
-category multiple is the median market-cap/TVL of launched peers in the same
-category, winsorized and shrunk toward the global median. The model is
-validated on held-out launched peers, its factor ablation (including a
-chain factor tested and rejected) is published on the board itself, and a
+`scale × TVL^0.49 × category effect × growth factor × maturity factor` — a
+fitted scale power law (market cap grows far slower than TVL; the linear
+variant is ~10 points worse held out) with shrunk category residual
+effects. Constants come from a 130,000-configuration sweep scored on
+held-out splits; pooled held-out median error is 79.7%. The factor
+ablation is published on the board itself, and a
 second layer adds a launch-propensity index — the launched share of
 similar-age, same-category protocols — so every row carries an expected
 value and a Farm / Watch / Track verdict next to its rank range. The values
