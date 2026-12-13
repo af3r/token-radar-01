@@ -21,10 +21,11 @@ value and a Farm / Watch / Track verdict next to its rank range. The values
 are a ranking, not a price target.
 
 `main.ts` (Node, standard library only, no network) writes `board.json`
-(186 rows, the full 40-protocol watchlist included), copies the static
-offline `dashboard/` (evidence first: validation, ablation, propensity
-bands; then the board with verdicts, per-protocol detail views, and farm
-plans whose final step nets the economics under stated assumptions),
+(192 rows: every screened pre-token protocol ranked, the full 40-protocol watchlist included), copies the static
+offline `dashboard/` (the ranked board first, with peer-odds and
+Farm / Watch / Track verdicts; a launched-peers tab separating live tokens
+and checking the model against them; per-protocol detail views with costed
+farm plans; then the evidence: validation, ablation, peer-odds bands),
 and generates `dossier.json` with the official `vendor/makefun-board.ts`.
 Every one of the 758 snapshot protocols is accounted for on the board,
 including the ones screened out and why. See `MODEL.md` for the model,

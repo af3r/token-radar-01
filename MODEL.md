@@ -58,10 +58,12 @@ what it produces on this snapshot.
 
 | Variant | Pooled median error | Verdict |
 |---|---|---|
-| Scale power law only (TVL^0.49) | 88.3% | the base rate every factor must beat |
-| + growth factor | 84.9% | kept: momentum earns several points |
-| + growth + maturity | 84.1% | kept: age shape earns its place |
-| + category effect (this board) | 79.7% | kept: shrunk category residuals |
+| Fitted size curve only (TVL^0.49) | 88.3% | the base rate every factor must beat |
+| Curve + category effect only | 86.8% | category peer odds on their own |
+| Curve + growth only | 84.9% | momentum on its own |
+| Curve + maturity only | 87.2% | age shape on its own |
+| Curve + growth + maturity | 84.1% | no category effect |
+| Full model (this board) | 79.7% | every factor kept only because it earns held-out points |
 | Linear TVL instead of power law | 90.8% | tested and **rejected**: ~10 points worse |
 
 ## Second layer: launch-propensity index, expected value, verdicts
@@ -129,9 +131,8 @@ A protocol counts as pre-token when the snapshot records no token for it
 wrapped/staked/bridged derivative categories (86), exchange house entries
 (42), names marking a wrapped/staked product or an exchange brand (5),
 versioned entries of another listing (11), and siblings of a launched brand
-whose token is recorded on the parent listing (7). The official 40-protocol
+whose token is recorded on the parent listing (6, after one watchlist protocol is kept by the floor rule). The official 40-protocol
 watchlist is always included in full. Survivors are ranked by implied
-value; the board holds the top 185 plus any watchlist protocol the cut
-would have dropped (186 rows on this snapshot). The remaining 6 screened
-candidates sit below the cut. Together with the 416 records that already
+value; the board ranks every screened pre-token protocol (192 rows on
+this snapshot, watchlist included). Together with the 416 records that already
 have a token, all 758 snapshot protocols are accounted for.
