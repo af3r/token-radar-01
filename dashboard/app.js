@@ -19,7 +19,8 @@
     if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
     if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
     if (n >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'k';
-    return '$' + n;
+    if (n <= -1e3) return '-$' + (-n / 1e3).toFixed(1) + 'k';
+    return (n < 0 ? '-$' : '$') + Math.abs(Math.round(n));
   }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -37,11 +38,11 @@
   var farmN = 0;
   R.verdict_counts.forEach(function (v) { if (v.verdict === 'Farm') farmN = v.count; });
   var kpis = [
-    [R.board_size + ' pre-token ranked', 'every screened protocol; watchlist 40 / 40'],
-    [farmN + ' Farm verdicts', 'expected value x peer odds, economics netted'],
-    [money(Math.max.apply(null, rows.map(function (r) { return r.detail.expected_usd; }))) + ' top expected',
-     'implied value x peer odds, best row'],
-    ['758 accounted for', 'board, launched, or excluded with a reason'],
+    [R.board_size + ' ranked', 'every screened pre-token; watchlist 40/40'],
+    [farmN + ' Farm verdicts', 'expected value x peer odds, netted'],
+    [R.within_2x_pct.toFixed(0) + '% within 2x',
+     'held out; ' + R.within_3x_pct.toFixed(0) + '% within 3x, 128 peers'],
+    ['758 accounted', 'board, launched, or excluded + reason'],
   ];
   $('kpis').innerHTML = kpis.map(function (k) {
     return '<div class="kpi"><strong>' + esc(k[0]) + '</strong><span>' + esc(k[1]) + '</span></div>';
@@ -116,7 +117,8 @@
         '<td class="num">' + pct(d.propensity) +
         (d.peer_total >= 3 ? '<span class="sub">' + d.peer_launched + '/' + d.peer_total + ' peers launched</span>' : '') + '</td>' +
         '<td class="num">' + money(d.expected_usd) + '</td>' +
-        '<td><span class="verdict verdict-' + d.verdict.toLowerCase() + '">' + d.verdict + '</span></td></tr>';
+        '<td><span class="verdict verdict-' + d.verdict.toLowerCase() + '">' + d.verdict + '</span>' +
+        '<span class="plan-net">plan ' + money(d.plan_per_hour_usd) + '/h net</span></td></tr>';
     });
     tbody.innerHTML = html;
   }
@@ -178,7 +180,8 @@
       field('Category', esc(d.category) + ' (' + d.peers + ' launched peers)') +
       field('Effective multiple', d.multiple.toFixed(3) + 'x TVL') +
       field('Tracked age', ageText(d.age_days)) +
-      field('Chains', esc(d.chains.join(', '))) +
+      field('Chains', esc(d.chains.slice(0, 4).join(', ')) +
+        (d.chains.length > 4 ? ' +' + (d.chains.length - 4) + ' more' : '')) +
       '</div>' +
       '<div class="planbox">' +
       '<div><b>Farm plan capital</b><span>' + money(d.plan_capital_usd) + '</span><small>working capital, 6-8 weeks</small></div>' +
@@ -186,6 +189,21 @@
       '<div><b>Net per wallet (stated assumptions)</b><span>' + money(d.plan_net_usd) + '</span><small>5% allocation / 20,000 wallets</small></div>' +
       '<div><b>Net per hour</b><span>' + money(d.plan_per_hour_usd) + '/h</span><small>~8 hours of weekly upkeep</small></div>' +
       '</div>' +
+      '<h3>Scenario economics (same plan, three launch values)</h3>' +
+      '<table class="scen"><tr><th>Scenario</th><th>Launch value</th><th>Net / wallet</th><th>Net / hour</th></tr>' +
+      [['Conservative (band low)', d.low_usd], ['Base (model point)', r.implied_value_usd],
+       ['Optimistic (band high)', d.high_usd]].map(function (s) {
+        var k = s[1] / r.implied_value_usd;
+        return '<tr><td>' + s[0] + '</td><td>' + money(s[1]) + '</td><td>' +
+          money(d.plan_net_usd * k) + '</td><td>' + money(d.plan_per_hour_usd * k) + '/h</td></tr>';
+      }).join('') + '</table>' +
+      '<p class="sub">Net scales with launch value at the stated 5% / 20,000-wallet assumption; ' +
+      'capital and gas above are spent either way, so the conservative row is the loss you must ' +
+      'be able to carry if the launch lands at the band low — or never happens.</p>' +
+      '<div class="watchbox"><b>Re-check triggers:</b> TVL falls 30% (to ' +
+      money(d.tvl_usd * 0.7) + '), 7-day growth turns negative for two straight weeks, a same-category ' +
+      'peer launches (peer odds reprice), or the protocol records a token — any one moves this row ' +
+      'out of <strong>' + d.verdict + '</strong> until re-scored.</div>' +
       '<p>How the number is made: scale &times; ' + money(d.tvl_usd) + ' TVL<sup>0.49</sup> &times; category ' +
       'effect (' + d.peers + ' launched peers) &times; ' + d.growth.toFixed(3) + ' growth &times; ' +
       d.maturity.toFixed(3) + ' maturity &asymp; ' + money(r.implied_value_usd) +
@@ -208,6 +226,66 @@
     $(id).addEventListener('change', render);
   });
   render();
+
+  // --- Model-vs-actual scatter: the separation check as a picture. ---
+  (function renderChart() {
+    var pts = R.launched.filter(function (p) { return p.mcap_usd > 0 && p.model_usd > 0; });
+    if (!pts.length) return;
+    var W = 560, H = 340, L = 66, B = 34, T = 12, Rt = 12;
+    var lo = 6.5, hi = 11; // log10 dollars: ~$3M to $100B
+    function X(v) { return L + (Math.log10(v) - lo) / (hi - lo) * (W - L - Rt); }
+    function Y(v) { return H - B - (Math.log10(v) - lo) / (hi - lo) * (H - B - T); }
+    var band = '<polygon points="' + X(Math.pow(10, lo)) + ',' + Y(Math.pow(10, lo) * 2) + ' ' +
+      X(Math.pow(10, hi) / 2) + ',' + Y(Math.pow(10, hi)) + ' ' + X(Math.pow(10, hi)) + ',' +
+      Y(Math.pow(10, hi)) + ' ' + X(Math.pow(10, hi)) + ',' + Y(Math.pow(10, hi) / 2) + ' ' +
+      X(Math.pow(10, lo) * 2) + ',' + Y(Math.pow(10, lo)) + ' ' + X(Math.pow(10, lo)) + ',' +
+      Y(Math.pow(10, lo)) + '" fill="#e7f3ec"/>';
+    var grid = '', ticks = [1e7, 1e8, 1e9, 1e10];
+    ticks.forEach(function (t) {
+      grid += '<line x1="' + X(t) + '" y1="' + T + '" x2="' + X(t) + '" y2="' + (H - B) +
+        '" stroke="#e3eae4"/><line x1="' + L + '" y1="' + Y(t) + '" x2="' + (W - Rt) + '" y2="' +
+        Y(t) + '" stroke="#e3eae4"/><text x="' + X(t) + '" y="' + (H - 18) +
+        '" font-size="11" fill="#5c6f64" text-anchor="middle">' + money(t) + '</text>' +
+        '<text x="' + (L - 6) + '" y="' + (Y(t) + 4) + '" font-size="11" fill="#5c6f64" ' +
+        'text-anchor="end">' + money(t) + '</text>';
+    });
+    var dots = '', inBand = 0;
+    pts.forEach(function (p) {
+      var ok = p.ratio >= 0.5 && p.ratio <= 2;
+      if (ok) inBand++;
+      dots += '<circle cx="' + X(p.mcap_usd).toFixed(1) + '" cy="' + Y(p.model_usd).toFixed(1) +
+        '" r="3.4" fill="' + (ok ? '#0b6e4f' : '#c08552') + '" fill-opacity="0.75"><title>' +
+        esc(p.name) + ': actual ' + money(p.mcap_usd) + ', model ' + money(p.model_usd) +
+        ' (' + p.ratio.toFixed(2) + 'x)</title></circle>';
+    });
+    var diag = '<line x1="' + X(Math.pow(10, lo)) + '" y1="' + Y(Math.pow(10, lo)) + '" x2="' +
+      X(Math.pow(10, hi)) + '" y2="' + Y(Math.pow(10, hi)) + '" stroke="#0b6e4f" stroke-width="1.6"/>';
+    // Median model/actual by category (n>=4): where the model runs hot or cold.
+    var byCat = {};
+    pts.forEach(function (p) { (byCat[p.category] = byCat[p.category] || []).push(p.ratio); });
+    var catRows = Object.keys(byCat).filter(function (c) { return byCat[c].length >= 4; })
+      .map(function (c) {
+        var a = byCat[c].slice().sort(function (x, y) { return x - y; });
+        return [c, a.length, a[Math.floor(a.length / 2)]];
+      }).sort(function (a, b) { return b[2] - a[2]; })
+      .map(function (r) {
+        return '<tr><td>' + esc(r[0]) + '</td><td>' + r[1] + '</td><td>' + r[2].toFixed(2) + 'x</td></tr>';
+      }).join('');
+    $('chart').innerHTML = '<h3>Model vs actual on launched peers</h3><div class="chartwrap">' +
+      '<figure><svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H +
+      '" role="img" aria-label="Model estimate versus actual market cap, log scale">' + band + grid +
+      diag + dots + '<text x="' + (W / 2) + '" y="' + (H - 2) + '" font-size="12" fill="#5c6f64" ' +
+      'text-anchor="middle">actual market cap (log)</text><text x="14" y="' + (H / 2) +
+      '" font-size="12" fill="#5c6f64" text-anchor="middle" transform="rotate(-90 16 ' + (H / 2) +
+      ')">model estimate (log)</text></svg>' +
+      '<figcaption>Each dot is a launched peer: same model, actual token value. Green band = within ' +
+      '2x. ' + inBand + ' of ' + pts.length + ' largest launched peers land in the band; the rest ' +
+      'are the honest spread behind every plausible range on the board.</figcaption></figure>' +
+      '<div><h3 style="margin-top:0">Median model / actual by category</h3>' +
+      '<table><tr><th>Category</th><th>Peers</th><th>Median ratio</th></tr>' + catRows +
+      '</table><p class="sub">Above 1x the model runs hot for that category; below, cold. ' +
+      'Category effects are shrunk, so thin categories stay near the size curve.</p></div></div>';
+  })();
 
   // --- Evidence: model, held-out validation, ablation, peer odds. ---
   $('method').innerHTML =
@@ -292,5 +370,7 @@
   if (dm) openDetail(dm[1]);
   var cm = /category=([A-Za-z ]+)/.exec(hash);
   if (cm) { $('cat').value = decodeURIComponent(cm[1]); render(); }
+  var vm = /verdict=(Farm|Watch|Track)/.exec(hash);
+  if (vm) { $('verdict').value = vm[1]; render(); }
   if (/view=live/.test(hash)) $('tab-live').click();
 })();
