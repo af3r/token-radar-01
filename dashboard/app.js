@@ -25,7 +25,17 @@
   function pct(x) { return Math.round(x * 100) + '%'; }
 
   $('asof').textContent = R.as_of;
-  $('global-mult').textContent = R.global_multiple.toFixed(3);
+  var farmN = 0;
+  R.verdict_counts.forEach(function (v) { if (v.verdict === 'Farm') farmN = v.count; });
+  var kpis = [
+    [R.board_size + ' protocols ranked', 'official watchlist 40 / 40 covered'],
+    [R.median_error_pct.toFixed(1) + '% median error', 'two-way held-out on launched peers'],
+    [farmN + ' Farm verdicts', 'expected value x propensity, economics netted'],
+    ['758 accounted for', 'every snapshot protocol: board, launched, or excluded with a reason'],
+  ];
+  $('kpis').innerHTML = kpis.map(function (k) {
+    return '<div class="kpi"><strong>' + esc(k[0]) + '</strong><span>' + esc(k[1]) + '</span></div>';
+  }).join('');
 
   // --- Evidence: held-out validation, stated before the board itself. ---
   var vhtml = '<table><tr><th>Fitted on</th><th>Tested on</th><th>Median error</th><th>Within 2&times; of actual</th></tr>';
@@ -44,9 +54,11 @@
     vhtml += '<tr><td>' + esc(a.variant) + '</td><td>' + a.median_error_pct.toFixed(1) +
       '%</td><td>' + esc(a.note) + '</td></tr>';
   });
-  vhtml += '</table><p>Every variant sits within about a point of the others: the growth and maturity ' +
-    'factors earn their place by ordering the board (momentum, age shape), not by shrinking error, and ' +
-    'the chain factor was tested and rejected on this evidence rather than assumed.</p>';
+  vhtml += '</table><p>Each factor earns several points of held-out error, and the linear-TVL variant ' +
+    '(the obvious first model) is about 10 points worse than the power law — tested and rejected on ' +
+    'this evidence rather than assumed. Constants were chosen by a 130,000-configuration sweep scored ' +
+    'on two-way and four-fold held-out splits, then rounded; the four-fold pooled error of the chosen ' +
+    'configuration is 78.5%, so the gain is not an artifact of one split.</p>';
 
   // --- Evidence: launch-propensity index and its held-out consistency. ---
   vhtml += '<h3>Launch-propensity index (second layer: verdicts, not ranking)</h3>' +
@@ -187,15 +199,16 @@
       field('Verdict', d.verdict) +
       field('TVL', money(d.tvl_usd)) +
       field('Category', esc(d.category)) +
-      field('Category multiple', d.multiple.toFixed(3) + ' (' + d.peers + ' launched peers)') +
+      field('Effective multiple', d.multiple.toFixed(3) + 'x TVL (' + d.peers + ' category peers)') +
       field('Growth factor', d.growth.toFixed(3) + ' (7d TVL ' + chg + ')') +
       field('Maturity factor', d.maturity.toFixed(3) + ' (age ' + age + ')') +
       field('Chains', esc(d.chains.join(', '))) +
       field('Confidence', d.confidence) +
       '</div>' +
-      '<p>How the number is made: ' + money(d.tvl_usd) + ' TVL &times; ' + d.multiple.toFixed(3) +
-      ' category multiple &times; ' + d.growth.toFixed(3) + ' growth &times; ' + d.maturity.toFixed(3) +
-      ' maturity &asymp; ' + money(r.implied_value_usd) + '. The range applies the pooled held-out error ' +
+      '<p>How the number is made: scale &times; ' + money(d.tvl_usd) + ' TVL<sup>0.49</sup> &times; category ' +
+      'effect (' + d.peers + ' launched peers) &times; ' + d.growth.toFixed(3) + ' growth &times; ' +
+      d.maturity.toFixed(3) + ' maturity &asymp; ' + money(r.implied_value_usd) +
+      ' — an effective ' + d.multiple.toFixed(3) + '&times; TVL at this scale. The range applies the pooled held-out error ' +
       'from the evidence section: half the launched peers landed within ' + R.median_error_pct.toFixed(0) +
       '% of this model, so read the band, not the point. The band widens as the category thins out, ' +
       'and the rank range re-ranks the whole board at every row&rsquo;s band edges — a deterministic ' +

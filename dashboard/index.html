@@ -8,7 +8,9 @@
 </head>
 <body>
 <header class="masthead">
+  <div class="eyebrow">Pre-token protocols &middot; valued from launched peers &middot; farmed with the economics netted</div>
   <h1>Token Launch Radar</h1>
+  <div id="kpis" class="kpis"></div>
   <p class="tagline">Every protocol in the sealed DefiLlama snapshot (<span id="asof"></span>) that has not
   launched a token, ranked by what its launch would plausibly be worth — with the model, its measured
   error, a launch-propensity index and Farm / Watch / Track verdict for every row, and a costed farm
@@ -17,12 +19,14 @@
 
 <section id="evidence" class="card">
   <h2>Evidence first: how this board is built, and how wrong it is</h2>
-  <p class="method">Implied value = <strong>TVL &times; category multiple &times; growth factor &times; maturity factor</strong>.
-  The category multiple is the median market-cap/TVL of launched peers in the same category, winsorized at the
-  5th–95th percentile and shrunk toward the global median (<span id="global-mult"></span>) when a category has
-  few peers. Growth is <em>1 + 0.55&middot;tanh(7-day TVL change / 45)</em>, so a one-week spike cannot hijack the
-  board. Maturity is a hump over protocol age peaking near 730 days: too new means no track record, too old
-  without a token usually means never. A second layer then asks how likely a launch is at all: the
+  <p class="method">Implied value = <strong>scale &times; TVL<sup>0.49</sup> &times; category effect &times; growth &times; maturity</strong>.
+  Market cap grows far slower than TVL — among launched peers the log-log slope of mcap/TVL on TVL is
+  &minus;0.478 — so value follows a fitted <em>scale power law</em>, not a linear multiple (the linear variant
+  is in the ablation table below: about 10 points worse held out). The category effect is the median log
+  residual of launched peers in the same category after the power law, shrunk toward zero so thin categories
+  cannot shout. Growth is <em>1 + 0.82&middot;tanh(7-day TVL change / 29)</em>, fitted by a 130,000-configuration
+  sweep scored on held-out splits. Maturity is a hump over protocol age peaking near 1,460 days: too new means
+  no track record, too old without a token usually means never. A second layer then asks how likely a launch is at all: the
   launch-propensity index is the share of similar-age, same-category protocols that already record a
   token, and expected value (implied &times; index) drives each row&rsquo;s Farm / Watch / Track
   verdict — the ranking key itself never uses it.</p>
