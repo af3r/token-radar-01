@@ -3,39 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Launch Radar — pre-token protocols, valued from launched peers</title>
+<title>Token Launch Radar — pre-token protocols ranked by implied launch value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="masthead">
-  <div class="eyebrow">Pre-token protocols &middot; valued from launched peers &middot; farmed with the economics netted</div>
-  <h1>Token Launch Radar</h1>
-  <div id="kpis" class="kpis"></div>
-  <p class="tagline">Every protocol in the sealed DefiLlama snapshot (<span id="asof"></span>) that has not
-  launched a token, ranked by what its launch would plausibly be worth — with the model, its measured
-  error, a launch-propensity index and Farm / Watch / Track verdict for every row, and a costed farm
-  plan that nets its own economics. Values are a ranking, not a price target.</p>
+  <div class="mast-top">
+    <div>
+      <div class="eyebrow">Token Launch Radar &middot; sealed DefiLlama snapshot <span id="asof"></span></div>
+      <h1>Which pre-token protocol is worth farming next?</h1>
+      <p class="tagline">Every protocol in the snapshot with no token on record, ranked by what its launch
+      would plausibly be worth — valued from launched peers at the same scale, with a launch-propensity
+      index, a Farm / Watch / Track verdict and a costed farm plan on every row. Click any row for the
+      full breakdown. Values are a ranking, not a price target.</p>
+    </div>
+    <div id="kpis" class="kpis"></div>
+  </div>
 </header>
 
-<section id="evidence" class="card">
-  <h2>Evidence first: how this board is built, and how wrong it is</h2>
-  <p class="method">Implied value = <strong>scale &times; TVL<sup>0.49</sup> &times; category effect &times; growth &times; maturity</strong>.
-  Market cap grows far slower than TVL — among launched peers the log-log slope of mcap/TVL on TVL is
-  &minus;0.478 — so value follows a fitted <em>scale power law</em>, not a linear multiple (the linear variant
-  is in the ablation table below: about 10 points worse held out). The category effect is the median log
-  residual of launched peers in the same category after the power law, shrunk toward zero so thin categories
-  cannot shout. Growth is <em>1 + 0.82&middot;tanh(7-day TVL change / 29)</em>, fitted by a 130,000-configuration
-  sweep scored on held-out splits. Maturity is a hump over protocol age peaking near 1,460 days: too new means
-  no track record, too old without a token usually means never. A second layer then asks how likely a launch is at all: the
-  launch-propensity index is the share of similar-age, same-category protocols that already record a
-  token, and expected value (implied &times; index) drives each row&rsquo;s Farm / Watch / Track
-  verdict — the ranking key itself never uses it.</p>
-  <div id="validation"></div>
-  <div id="integrity"></div>
-</section>
-
-<section class="card">
-  <div class="controls">
+<section class="card board-card">
+  <div class="board-head">
+    <div class="toggle" role="tablist" aria-label="Token status">
+      <button id="tab-pre" class="tab active" type="button">Pre-token board</button>
+      <button id="tab-live" class="tab" type="button">Launched peers (model check)</button>
+    </div>
+    <span id="count" class="count"></span>
+  </div>
+  <div class="controls" id="controls">
     <input id="q" type="search" placeholder="Search name or slug…" aria-label="Search">
     <select id="cat" aria-label="Category"><option value="">All categories</option></select>
     <select id="chain" aria-label="Chain"><option value="">All chains</option></select>
@@ -54,15 +48,11 @@
       <option value="age">Sort: age</option>
     </select>
     <label class="chk"><input id="watchonly" type="checkbox"> Official watchlist only</label>
-    <span id="count" class="count"></span>
   </div>
+  <p class="board-note" id="board-note"></p>
   <div class="tablewrap">
     <table id="board">
-      <thead><tr>
-        <th># (range)</th><th>Protocol</th><th>Category</th><th>Chains</th><th class="num">TVL</th>
-        <th class="num">Implied value</th><th class="num">Plausible range</th>
-        <th class="num">Propensity</th><th class="num">Expected</th><th>Verdict</th><th>Confidence</th>
-      </tr></thead>
+      <thead id="board-head"></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -70,11 +60,19 @@
 
 <section id="detail" class="card hidden" aria-live="polite"></section>
 
+<section id="evidence" class="card">
+  <h2>How the ranking is built — and how wrong it is</h2>
+  <div id="method"></div>
+  <div id="validation"></div>
+  <div id="integrity"></div>
+</section>
+
 <footer>
   <p>Screen: a protocol counts as pre-token when the snapshot records no token for it (no CoinGecko id, no
   symbol, no market cap) and it is not a wrapped, staked or bridged product of a traded token, not an exchange
   house entry, and not a versioned sibling of a launched brand. The official 40-protocol watchlist is the
-  floor of this board, never its ceiling. Farm plans are research notes, not financial advice.</p>
+  floor of this board, never its ceiling: every screened pre-token protocol is ranked, however small.
+  Farm plans are research notes with stated assumptions, not financial advice.</p>
 </footer>
 
 <script src="../data.js"></script>
