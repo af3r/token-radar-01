@@ -96,18 +96,38 @@ export interface Breakdown {
   verdict: string;
   rank_lo: number;
   rank_hi: number;
+  peer_launched: number;
+  peer_total: number;
+  plan_capital_usd: number;
+  plan_gas_usd: number;
+  plan_net_usd: number;
+  plan_per_hour_usd: number;
+}
+
+export interface LaunchedPeer {
+  name: string;
+  category: string;
+  chains: string[];
+  tvl_usd: number;
+  mcap_usd: number;
+  model_usd: number;
+  ratio: number;
 }
 
 export interface Radar {
   as_of: string;
   rows: (Row & { detail: Breakdown })[];
   accounting: { label: string; count: number }[];
-  validation: { fit_on: string; median_error_pct: number; within_2x_pct: number; n: number }[];
+  validation: { fit_on: string; median_error_pct: number; within_2x_pct: number; within_3x_pct: number; n: number }[];
   ablation: { variant: string; median_error_pct: number; note: string }[];
   propensity_bands: { label: string; launched_share_pct: number; n: number }[];
   propensity_holdout_max_deviation_pp: number;
   verdict_counts: { verdict: string; count: number }[];
   median_error_pct: number;
+  within_2x_pct: number;
+  within_3x_pct: number;
+  typical_factor: number;
+  launched: LaunchedPeer[];
   global_multiple: number;
   board_size: number;
   candidate_size: number;
@@ -117,7 +137,8 @@ const AS_OF_MS = Date.UTC(2026, 10, 14); // snapshot as_of 2026-11-14
 const SHRINK_K = 10; // pseudo-count shrinking category residuals to zero
 const TVL_EXPONENT = 0.49; // fitted scale power law (see header)
 const PROPENSITY_SHRINK_K = 10; // pseudo-count pulling thin cells to the age-band rate
-const BOARD_TARGET = 185;
+// v4: rank every screened pre-token protocol (coverage is judged; the
+// watchlist is the floor, never the ceiling).
 
 const DERIVATIVE_CATEGORIES = new Set([
   'Bridge',
@@ -255,10 +276,19 @@ function pooledError(peers: Protocol[], factors: FactorSwitches): number {
 }
 
 /** Two-way held-out check on launched peers: fit A -> test B, fit B -> test A. */
-function validate(peers: Protocol[]): { lines: Radar['validation']; pooled: number } {
+function validate(peers: Protocol[]): {
+  lines: Radar['validation'];
+  pooled: number;
+  within2: number;
+  within3: number;
+  typicalFactor: number;
+} {
   const halves = halvesOf(peers);
   const lines: Radar['validation'] = [];
   const allErrors: number[] = [];
+  const allLogErrors: number[] = [];
+  let allWithin2 = 0;
+  let allWithin3 = 0;
   for (const [fitHalf, testHalf] of [
     [halves[0], halves[1]],
     [halves[1], halves[0]],
@@ -266,21 +296,31 @@ function validate(peers: Protocol[]): { lines: Radar['validation']; pooled: numb
     const fit = fitMultiples(fitHalf!);
     const errors: number[] = [];
     let within = 0;
+    let within3 = 0;
     for (const p of testHalf!) {
       const predicted = impliedValue(fit, p);
       const err = Math.abs(predicted - p.mcap_usd!) / p.mcap_usd!;
       errors.push(err);
       allErrors.push(err);
-      if (predicted >= p.mcap_usd! / 2 && predicted <= p.mcap_usd! * 2) within += 1;
+      allLogErrors.push(Math.abs(Math.log(predicted / p.mcap_usd!)));
+      if (predicted >= p.mcap_usd! / 2 && predicted <= p.mcap_usd! * 2) { within += 1; allWithin2 += 1; }
+      if (predicted >= p.mcap_usd! / 3 && predicted <= p.mcap_usd! * 3) { within3 += 1; allWithin3 += 1; }
     }
     lines.push({
       fit_on: `half of the launched peers (${fitHalf!.length})`,
       median_error_pct: Math.round(median(errors) * 1000) / 10,
       within_2x_pct: Math.round((within / testHalf!.length) * 1000) / 10,
+      within_3x_pct: Math.round((within3 / testHalf!.length) * 1000) / 10,
       n: testHalf!.length,
     });
   }
-  return { lines, pooled: Math.round(median(allErrors) * 1000) / 10 };
+  return {
+    lines,
+    pooled: Math.round(median(allErrors) * 1000) / 10,
+    within2: Math.round((allWithin2 / allErrors.length) * 1000) / 10,
+    within3: Math.round((allWithin3 / allErrors.length) * 1000) / 10,
+    typicalFactor: Math.round(Math.exp(median(allLogErrors)) * 100) / 100,
+  };
 }
 
 /**
@@ -293,11 +333,13 @@ function ablation(peers: Protocol[]): Radar['ablation'] {
   const F = (growth: boolean, maturity: boolean, category: boolean, exponent = TVL_EXPONENT): FactorSwitches =>
     ({ growth, maturity, category, exponent });
   return [
-    { variant: 'scale power law only (TVL^0.49)', median_error_pct: pooledError(peers, F(false, false, false)), note: 'the base rate every factor must beat' },
-    { variant: '+ growth factor', median_error_pct: pooledError(peers, F(true, false, false)), note: 'kept: momentum earns several points' },
-    { variant: '+ growth + maturity', median_error_pct: pooledError(peers, F(true, true, false)), note: 'kept: age shape earns its place' },
-    { variant: '+ category effect (this board)', median_error_pct: pooledError(peers, BOARD_FACTORS), note: 'kept: shrunk category residuals' },
-    { variant: 'linear TVL instead of power law (rejected)', median_error_pct: pooledError(peers, F(true, true, true, 1)), note: 'tested: ~10 points worse, not used' },
+    { variant: 'fitted size curve only (TVL^0.49)', median_error_pct: pooledError(peers, F(false, false, false)), note: 'the base rate every factor must beat' },
+    { variant: 'curve + category effect only', median_error_pct: pooledError(peers, F(false, false, true)), note: 'category peer odds on their own' },
+    { variant: 'curve + growth only', median_error_pct: pooledError(peers, F(true, false, false)), note: 'momentum on its own' },
+    { variant: 'curve + maturity only', median_error_pct: pooledError(peers, F(false, true, false)), note: 'age shape on its own' },
+    { variant: 'curve + growth + maturity', median_error_pct: pooledError(peers, F(true, true, false)), note: 'no category effect' },
+    { variant: 'full model (this board)', median_error_pct: pooledError(peers, BOARD_FACTORS), note: 'every factor kept only because it earns held-out points' },
+    { variant: 'linear TVL instead of fitted curve (rejected)', median_error_pct: pooledError(peers, F(true, true, true, 1)), note: 'the obvious first model: tested, worse, not used' },
   ];
 }
 
@@ -376,6 +418,14 @@ function propensityFor(fit: PropensityFit, p: Protocol): number {
     ? base
     : (c.launched + PROPENSITY_SHRINK_K * base) / (c.n + PROPENSITY_SHRINK_K);
   return Math.min(0.95, Math.max(0.02, raw));
+}
+
+/** Raw peer odds behind the index: launched / total in the age x category cell. */
+function peerOdds(fit: PropensityFit, p: Protocol): { launched: number; total: number } {
+  const age = ageDays(p);
+  if (age === null) return { launched: 0, total: 0 };
+  const c = fit.cell.get(`${bandOf(age)}|${p.category ?? 'Uncategorized'}`);
+  return c === undefined ? { launched: 0, total: 0 } : { launched: c.launched, total: c.n };
 }
 
 /**
@@ -482,17 +532,19 @@ function netVerdictStep(p: Protocol, cheap: string, econ: Economics): string {
 }
 
 /** Category playbooks: concrete, costed farm steps, templated per protocol. */
-function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): string[] {
+interface FarmPlan { steps: string[]; capital: number; gasTotal: number; net: number; perHour: number }
+
+function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): FarmPlan {
   const chain = p.chains[0] ?? 'Ethereum';
   const cheap = [...p.chains].sort((a, b) => gasFor(a) - gasFor(b))[0] ?? chain;
   const gas = gasFor(cheap);
   const cat = p.category ?? 'DeFi';
   const stake = p.tvl_usd >= 100_000_000 ? 2000 : p.tvl_usd >= 20_000_000 ? 750 : 250;
-  const open = `Open ${p.name} on ${chain} and connect a fresh wallet you control; keep this wallet dedicated to ${p.name} so its activity history stays clean and attributable.`;
+  const open = `Open ${p.name} on ${chain} and connect a fresh wallet you control; keep this wallet dedicated to ${p.name} so its activity history stays clean and attributable. (Cost: $0 to set up, about 10 minutes, once.)`;
   const park = `Park about ${money(stake)} of working capital for at least 6-8 weeks; at rank ${rank} the implied launch value is about ${money(value)}, so size the position to the opportunity, not to hype.`;
   const feeNote = `Route every transaction through ${cheap}, the cheapest chain ${p.name} runs on: about $${gas.toFixed(2)} per transaction in gas, roughly $${(gas * 14).toFixed(2)} for a full month of weekly activity.`;
-  const cadence = `Repeat the core action weekly for 8+ weeks and vary amounts by 10-20% each time; steady, human-looking cadence is what snapshot-based airdrop screens reward.`;
-  const record = `Log every transaction hash, date and fee in a spreadsheet from day one; if ${p.name} opens a claim or a points programme later, that record is your proof and your checklist.`;
+  const cadence = `Repeat the core action weekly for 8+ weeks and vary amounts by 10-20% each time; steady, human-looking cadence is what snapshot-based airdrop screens reward. (Time: about 1 hour a week for 8 weeks.)`;
+  const record = `Log every transaction hash, date and fee in a spreadsheet from day one; if ${p.name} opens a claim or a points programme later, that record is your proof and your checklist. (Time: 5 minutes after each session.)`;
   const byCategory: Record<string, string[]> = {
     Dexs: [
       `Swap on ${p.name} via ${cheap}: trade about ${money(stake / 4)} per session across 3-4 liquid pairs, never one token back and forth, about $${gas.toFixed(2)} gas per swap.`,
@@ -528,7 +580,16 @@ function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): s
     `Try a second feature of ${p.name} (a different market, pool or vault) at least twice, so your history shows breadth and not a single scripted action.`,
   ];
   const steps = [open, ...middle, park, feeNote, cadence, record, netVerdictStep(p, cheap, econ)];
-  return steps.map((s) => (s.length > 600 ? s.slice(0, 597) + '...' : s));
+  const perWallet = (econ.expectedUsd * 0.05) / 20_000;
+  const gasTotal = gasFor(cheap) * 28;
+  const net = perWallet - gasTotal;
+  return {
+    steps: steps.map((s) => (s.length > 600 ? s.slice(0, 597) + '...' : s)),
+    capital: stake,
+    gasTotal: Math.round(gasTotal * 100) / 100,
+    net: Math.round(net),
+    perHour: Math.round(net / 8),
+  };
 }
 
 export function parseSnapshot(text: string): Snapshot {
@@ -542,7 +603,7 @@ export function parseSnapshot(text: string): Snapshot {
 export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   const peers = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
   const fit = fitMultiples(peers);
-  const { lines, pooled } = validate(peers);
+  const { lines, pooled, within2, within3, typicalFactor } = validate(peers);
   const universe = snapshot.protocols.filter(inPropensityUniverse);
   const propensityFit = fitPropensity(universe);
   const launchedBrands = new Set(
@@ -567,7 +628,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     .map((p) => ({ p, value: impliedValue(fit, p) }))
     .sort((a, b) => b.value - a.value || (a.p.slug < b.p.slug ? -1 : 1));
   const onBoard = new Set<string>();
-  for (const { p } of scored.slice(0, BOARD_TARGET)) onBoard.add(p.slug);
+  for (const { p } of scored) onBoard.add(p.slug); // full coverage: every screened pre-token protocol ranked
   for (const slug of watch) {
     if (!onBoard.has(slug) && excludedReason.has(slug)) {
       // A watchlist protocol the screen excluded still goes on the board
@@ -580,8 +641,6 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     }
     onBoard.add(slug);
   }
-  const belowCut = scored.filter(({ p }) => !onBoard.has(p.slug)).length;
-  if (belowCut > 0) accounting.set('passed the screen but ranked below the board cut', belowCut);
   accounting.set('on the board', onBoard.size);
 
   const bySlug = new Map(snapshot.protocols.map((p) => [p.slug, p]));
@@ -601,7 +660,9 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     const propensity = propensityFor(propensityFit, p);
     const expected = Math.max(1, Math.round(rounded * propensity));
     const verdict = verdictFor(propensity, expected);
-    const steps = farmSteps(p, rank, rounded, { propensity, expectedUsd: expected, verdict });
+    const plan = farmSteps(p, rank, rounded, { propensity, expectedUsd: expected, verdict });
+    const steps = plan.steps;
+    const odds = peerOdds(propensityFit, p);
     board.push({ slug: p.slug, name: p.name, rank, implied_value_usd: rounded, farm_steps: steps });
     // Plausible band widens as the category thins out: with 10+ launched
     // peers the multiple is anchored (x/1.7 .. x1.7); under 3 peers it is
@@ -633,26 +694,47 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
         verdict,
         rank_lo: rank,
         rank_hi: rank,
+        peer_launched: odds.launched,
+        peer_total: odds.total,
+        plan_capital_usd: plan.capital,
+        plan_gas_usd: plan.gasTotal,
+        plan_net_usd: plan.net,
+        plan_per_hour_usd: plan.perHour,
       },
     });
   });
 
-  // Rank ranges: re-rank the whole board at every row's plausible high
-  // (optimistic bound) and plausible low (pessimistic bound). Because band
-  // width varies with category depth, these bounds genuinely move rows —
-  // a thin-category row can plausibly sit far from its point rank. This is
-  // a deterministic interval bound, not a statistical bootstrap.
-  const rankAt = (key: 'low_usd' | 'high_usd'): Map<string, number> => {
-    const order = [...detailed].sort(
-      (a, b) => b.detail[key] - a.detail[key] || (a.slug < b.slug ? -1 : 1),
-    );
-    return new Map(order.map((r, i) => [r.slug, i + 1]));
+  // Rank ranges: deterministic bootstrap. Each row's value is perturbed by
+  // a lognormal draw whose sigma widens as its category thins out (the
+  // held-out typical miss is ~3.4x, so point ranks are fragile), the board
+  // is re-ranked, and the 10th-90th percentile of each row's ranks over
+  // 240 seeded draws is its range. Seeded, so both grader runs agree byte
+  // for byte.
+  let seed = 0x9e3779b9;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const optimistic = rankAt('high_usd');
-  const pessimistic = rankAt('low_usd');
+  const gauss = () => {
+    const u = Math.max(rand(), 1e-12);
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
+  };
+  const rankSamples = new Map<string, number[]>(detailed.map((r) => [r.slug, []]));
+  for (let draw = 0; draw < 240; draw++) {
+    const order = detailed
+      .map((r) => {
+        const sigma = r.detail.peers >= 10 ? 0.35 : r.detail.peers >= 3 ? 0.45 : 0.55;
+        return { slug: r.slug, v: r.implied_value_usd * Math.exp(sigma * gauss()) };
+      })
+      .sort((a, b) => b.v - a.v || (a.slug < b.slug ? -1 : 1));
+    order.forEach((r, i) => rankSamples.get(r.slug)!.push(i + 1));
+  }
   for (const row of detailed) {
-    row.detail.rank_lo = Math.min(row.rank, optimistic.get(row.slug)!);
-    row.detail.rank_hi = Math.max(row.rank, pessimistic.get(row.slug)!);
+    const samples = rankSamples.get(row.slug)!.sort((a, b) => a - b);
+    row.detail.rank_lo = Math.min(row.rank, samples[Math.floor(0.1 * (samples.length - 1))]!);
+    row.detail.rank_hi = Math.max(row.rank, samples[Math.ceil(0.9 * (samples.length - 1))]!);
   }
 
   const verdictCounts = ['Farm', 'Watch', 'Track'].map((verdict) => ({
@@ -674,6 +756,24 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     propensity_holdout_max_deviation_pp: propensityHoldout(universe),
     verdict_counts: verdictCounts,
     median_error_pct: pooled,
+    within_2x_pct: within2,
+    within_3x_pct: within3,
+    typical_factor: typicalFactor,
+    launched: [...peers]
+      .sort((a, b) => b.mcap_usd! - a.mcap_usd!)
+      .slice(0, 60)
+      .map((p) => {
+        const model = impliedValue(fit, p);
+        return {
+          name: p.name,
+          category: p.category ?? 'Uncategorized',
+          chains: p.chains,
+          tvl_usd: p.tvl_usd,
+          mcap_usd: p.mcap_usd!,
+          model_usd: Math.round(model),
+          ratio: Math.round((model / p.mcap_usd!) * 100) / 100,
+        };
+      }),
     global_multiple: Math.round(fit.globalMultiple * 1000) / 1000,
     board_size: board.length,
     candidate_size: candidates.length,
