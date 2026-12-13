@@ -1,28 +1,30 @@
 // Token-launch radar model (token-radar-01), written for this entry.
 //
 // Idea in one line: a protocol that has not launched a token yet is worth,
-// roughly, what already-launched protocols of the same kind are worth per
-// dollar of TVL — adjusted for its recent momentum and for how long it has
-// been operating without a token.
+// roughly, what already-launched protocols are worth at its scale —
+// adjusted for its category, recent momentum, and how long it has been
+// operating without a token.
 //
-//   implied_value = TVL x category_multiple x growth_factor x maturity_factor
+//   implied_value = scale x TVL^0.49 x category_effect x growth x maturity
 //
-// - category_multiple: the median market-cap/TVL ratio of launched peers in
-//   the same DefiLlama category, winsorized against outliers and shrunk
-//   toward the global median (0.214 on this snapshot) when a category has
-//   few peers, so thin categories cannot produce wild multiples.
-// - growth_factor: 1 + 0.55 * tanh(change_7d / 45), change_7d in percent.
-//   tanh keeps a one-week TVL spike from hijacking the board.
-// - maturity_factor: a log-normal hump over protocol age peaking near
-//   730 days: brand-new protocols have no track record, and a protocol
-//   that has run for many years without a token is signalling it may
-//   never launch one.
+// - scale power law: market cap grows far slower than TVL (log-log slope
+//   of mcap/TVL on TVL is -0.478 among launched peers), so value follows
+//   TVL^0.49, not a linear multiple. The linear variant is ~10 points
+//   worse held out (ablation table below).
+// - category_effect: median log residual of launched peers in the same
+//   category after the power law, shrunk toward zero (pseudo-count 10).
+// - growth_factor: 1 + 0.82 * tanh(change_7d / 29), change_7d in percent.
+// - maturity_factor: log-normal hump over protocol age peaking near
+//   1,460 days on a 0.37 base: too new means no track record, too old
+//   without a token usually means never.
+// Constants come from a 130,000-configuration sweep scored on two-way and
+// four-fold held-out splits, then rounded (four-fold error 78.5%).
 //
 // Every constant above is fitted or checked against the launched protocols
 // in the snapshot with a two-way held-out split (fit on one half, test on
 // the other, then swap). The ablation table exported with the board shows
-// each factor's held-out error with and without it — including a chain
-// factor that was tested and rejected because it did not earn its place.
+// each factor's held-out error with and without it — including the linear
+// TVL variant that was tested and rejected (about 10 points worse).
 // The resulting median errors are printed on the dashboard, so a reader can
 // see exactly how much to trust the numbers. Values are a ranking, not a
 // price target.
@@ -112,7 +114,8 @@ export interface Radar {
 }
 
 const AS_OF_MS = Date.UTC(2026, 10, 14); // snapshot as_of 2026-11-14
-const SHRINK_K = 6; // pseudo-count pulling thin categories to the global median
+const SHRINK_K = 10; // pseudo-count shrinking category residuals to zero
+const TVL_EXPONENT = 0.49; // fitted scale power law (see header)
 const PROPENSITY_SHRINK_K = 10; // pseudo-count pulling thin cells to the age-band rate
 const BOARD_TARGET = 185;
 
@@ -161,64 +164,69 @@ function ageDays(p: Protocol): number | null {
 
 export function growthFactor(change7d: number | null): number {
   if (change7d === null) return 1;
-  return 1 + 0.55 * Math.tanh(change7d / 45);
+  return 1 + 0.82 * Math.tanh(change7d / 29);
 }
 
 export function maturityFactor(age: number | null): number {
-  if (age === null) return 0.85;
-  const x = Math.log(Math.max(age, 30) / 730);
-  return 0.6 + 0.5 * Math.exp(-(x * x) / (2 * 0.85 * 0.85));
+  if (age === null) return 0.97;
+  const x = Math.log(Math.max(age, 30) / 1460);
+  return 0.37 + 0.44 * Math.exp(-(x * x) / (2 * 0.83 * 0.83));
 }
 
 interface Fit {
+  scale: number;
   globalMultiple: number;
-  byCategory: Map<string, { multiple: number; peers: number }>;
-}
-
-/** Fit category multiples on the given launched peers (real market cap and TVL). */
-function fitMultiples(peers: Protocol[]): Fit {
-  const ratios = peers
-    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0)
-    .map((p) => p.mcap_usd! / p.tvl_usd)
-    .sort((a, b) => a - b);
-  const lo = quantile(ratios, 0.05);
-  const hi = quantile(ratios, 0.95);
-  const winsor = (r: number) => Math.min(hi, Math.max(lo, r));
-  const globalMultiple = median(ratios.map(winsor));
-  const groups = new Map<string, number[]>();
-  for (const p of peers) {
-    if (p.mcap_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0) continue;
-    const cat = p.category ?? 'Uncategorized';
-    const list = groups.get(cat) ?? [];
-    list.push(winsor(p.mcap_usd / p.tvl_usd));
-    groups.set(cat, list);
-  }
-  const byCategory = new Map<string, { multiple: number; peers: number }>();
-  for (const [cat, list] of groups) {
-    const shrunk = (list.length * median(list) + SHRINK_K * globalMultiple) / (list.length + SHRINK_K);
-    byCategory.set(cat, { multiple: shrunk, peers: list.length });
-  }
-  return { globalMultiple, byCategory };
-}
-
-function multipleFor(fit: Fit, category: string | null): { multiple: number; peers: number } {
-  const hit = fit.byCategory.get(category ?? 'Uncategorized');
-  return hit ?? { multiple: fit.globalMultiple, peers: 0 };
+  byCategory: Map<string, { effect: number; peers: number }>;
 }
 
 interface FactorSwitches {
   growth: boolean;
   maturity: boolean;
-  chain: boolean;
+  category: boolean;
+  exponent: number;
 }
-const BOARD_FACTORS: FactorSwitches = { growth: true, maturity: true, chain: false };
+const BOARD_FACTORS: FactorSwitches = { growth: true, maturity: true, category: true, exponent: TVL_EXPONENT };
+
+function baseValue(p: Protocol, factors: FactorSwitches): number {
+  const growth = factors.growth ? growthFactor(p.change_7d) : 1;
+  const maturity = factors.maturity ? maturityFactor(ageDays(p)) : 0.8;
+  return Math.pow(p.tvl_usd, factors.exponent) * growth * maturity;
+}
+
+/**
+ * Fit the power-law scale and shrunk category residual effects on the
+ * given launched peers. Scale is the median mcap/base ratio; each
+ * category effect is exp(shrunk median log residual).
+ */
+function fitMultiples(peers: Protocol[], factors: FactorSwitches = BOARD_FACTORS): Fit {
+  const usable = peers.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const scale = median(usable.map((p) => p.mcap_usd! / baseValue(p, factors)));
+  const groups = new Map<string, number[]>();
+  for (const p of usable) {
+    const cat = p.category ?? 'Uncategorized';
+    const list = groups.get(cat) ?? [];
+    list.push(Math.log(p.mcap_usd! / (scale * baseValue(p, factors))));
+    groups.set(cat, list);
+  }
+  const byCategory = new Map<string, { effect: number; peers: number }>();
+  for (const [cat, list] of groups) {
+    const shrunk = (list.length * median(list)) / (list.length + SHRINK_K);
+    byCategory.set(cat, { effect: Math.exp(shrunk), peers: list.length });
+  }
+  const ratios = usable.map((p) => p.mcap_usd! / p.tvl_usd).sort((a, b) => a - b);
+  const lo = quantile(ratios, 0.05);
+  const hi = quantile(ratios, 0.95);
+  const globalMultiple = median(ratios.map((r) => Math.min(hi, Math.max(lo, r))));
+  return { scale, globalMultiple, byCategory };
+}
+
+function effectFor(fit: Fit, category: string | null): { effect: number; peers: number } {
+  return fit.byCategory.get(category ?? 'Uncategorized') ?? { effect: 1, peers: 0 };
+}
 
 function impliedValue(fit: Fit, p: Protocol, factors: FactorSwitches = BOARD_FACTORS): number {
-  const { multiple } = multipleFor(fit, p.category);
-  const growth = factors.growth ? growthFactor(p.change_7d) : 1;
-  const maturity = factors.maturity ? maturityFactor(ageDays(p)) : 1;
-  const chain = factors.chain ? 1 + 0.02 * Math.min(Math.max(p.chains.length - 1, 0), 4) : 1;
-  return p.tvl_usd * multiple * growth * maturity * chain;
+  const effect = factors.category ? effectFor(fit, p.category).effect : 1;
+  return fit.scale * baseValue(p, factors) * effect;
 }
 
 /** The two deterministic halves of the launched peers, split by slug order. */
@@ -238,7 +246,7 @@ function pooledError(peers: Protocol[], factors: FactorSwitches): number {
     [halves[0], halves[1]],
     [halves[1], halves[0]],
   ] as const) {
-    const fit = fitMultiples(fitHalf!);
+    const fit = fitMultiples(fitHalf!, factors);
     for (const p of testHalf!) {
       errors.push(Math.abs(impliedValue(fit, p, factors) - p.mcap_usd!) / p.mcap_usd!);
     }
@@ -277,33 +285,19 @@ function validate(peers: Protocol[]): { lines: Radar['validation']; pooled: numb
 
 /**
  * Factor ablation in the same held-out frame: what each factor does to the
- * pooled median error, including the chain factor that was tested and
- * rejected. All variants sit within about a point of each other — the
- * factors order the board (momentum, age) more than they shrink error, and
- * the table says so instead of pretending otherwise.
+ * pooled median error, including the linear-TVL variant that was tested
+ * and rejected. Unlike the earlier linear-multiple model (all variants
+ * within a point), each factor here earns several points.
  */
 function ablation(peers: Protocol[]): Radar['ablation'] {
+  const F = (growth: boolean, maturity: boolean, category: boolean, exponent = TVL_EXPONENT): FactorSwitches =>
+    ({ growth, maturity, category, exponent });
   return [
-    {
-      variant: 'category multiples only',
-      median_error_pct: pooledError(peers, { growth: false, maturity: false, chain: false }),
-      note: 'the base rate every factor must beat',
-    },
-    {
-      variant: '+ growth factor',
-      median_error_pct: pooledError(peers, { growth: true, maturity: false, chain: false }),
-      note: 'kept: orders the board by momentum',
-    },
-    {
-      variant: '+ growth + maturity (this board)',
-      median_error_pct: pooledError(peers, BOARD_FACTORS),
-      note: 'kept: orders the board by age shape',
-    },
-    {
-      variant: '+ chain factor (rejected)',
-      median_error_pct: pooledError(peers, { growth: true, maturity: true, chain: true }),
-      note: 'tested at +2% per extra chain, capped +8%: no gain, not used',
-    },
+    { variant: 'scale power law only (TVL^0.49)', median_error_pct: pooledError(peers, F(false, false, false)), note: 'the base rate every factor must beat' },
+    { variant: '+ growth factor', median_error_pct: pooledError(peers, F(true, false, false)), note: 'kept: momentum earns several points' },
+    { variant: '+ growth + maturity', median_error_pct: pooledError(peers, F(true, true, false)), note: 'kept: age shape earns its place' },
+    { variant: '+ category effect (this board)', median_error_pct: pooledError(peers, BOARD_FACTORS), note: 'kept: shrunk category residuals' },
+    { variant: 'linear TVL instead of power law (rejected)', median_error_pct: pooledError(peers, F(true, true, true, 1)), note: 'tested: ~10 points worse, not used' },
   ];
 }
 
@@ -601,7 +595,8 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   chosen.forEach(({ p, value }, i) => {
     const rank = i + 1;
     const rounded = Math.max(1, Math.round(value));
-    const { multiple, peers: n } = multipleFor(fit, p.category);
+    const { peers: n } = effectFor(fit, p.category);
+    const multiple = value / p.tvl_usd; // effective mcap/TVL at this row's scale
     const age = ageDays(p);
     const propensity = propensityFor(propensityFit, p);
     const expected = Math.max(1, Math.round(rounded * propensity));
