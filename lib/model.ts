@@ -456,9 +456,19 @@ function propensityHoldout(universe: Protocol[]): number {
   return Math.round(worst * 10) / 10;
 }
 
-/** Farm / Watch / Track from expected value and propensity together. */
-function verdictFor(propensity: number, expectedUsd: number): string {
-  if (expectedUsd >= 8_000_000 && propensity >= 0.3) return 'Farm';
+/** Net per wallet under the farm plan's stated assumptions (see below). */
+function planNetUsd(p: Protocol, expectedUsd: number): number {
+  const cheap = [...p.chains].sort((a, b) => gasFor(a) - gasFor(b))[0] ?? 'Ethereum';
+  return (expectedUsd * 0.05) / 20_000 - gasFor(cheap) * 28;
+}
+
+/**
+ * Farm / Watch / Track from expected value, propensity and plan economics:
+ * a Farm verdict must also clear its own gas bill, so an Ethereum-only
+ * protocol whose 28 transactions eat the per-wallet share stays Watch.
+ */
+function verdictFor(propensity: number, expectedUsd: number, netUsd: number): string {
+  if (expectedUsd >= 8_000_000 && propensity >= 0.3 && netUsd > 0) return 'Farm';
   if (expectedUsd >= 1_500_000 || propensity >= 0.45) return 'Watch';
   return 'Track';
 }
@@ -528,7 +538,7 @@ function netVerdictStep(p: Protocol, cheap: string, econ: Economics): string {
     `value near ${money(econ.expectedUsd)}; at a stated 5% community-allocation assumption shared by ` +
     `20,000 qualifying wallets that is about ${money(perWallet)} per wallet, minus roughly ` +
     `$${gasTotal.toFixed(2)} of gas on ${cheap} over the plan, netting about ${money(net)} for ` +
-    `~8 hours of weekly upkeep (${money(perHour)}/hour). Halve the wallet count and the per-wallet ` +
+    `~8 hours of upkeep in total, about 1 hour a week for 8 weeks ($${perHour.toFixed(1)}/hour). Halve the wallet count and the per-wallet ` +
     `figure doubles; treat it as a sizing guide for ${p.name}, not a promise.`
   );
 }
@@ -543,8 +553,8 @@ function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): F
   const cat = p.category ?? 'DeFi';
   const stake = p.tvl_usd >= 100_000_000 ? 2000 : p.tvl_usd >= 20_000_000 ? 750 : 250;
   const open = `Open ${p.name} on ${chain} and connect a fresh wallet you control; keep this wallet dedicated to ${p.name} so its activity history stays clean and attributable. (Cost: $0 to set up, about 10 minutes, once.)`;
-  const park = `Park about ${money(stake)} of working capital for at least 6-8 weeks; at rank ${rank} the implied launch value is about ${money(value)}, so size the position to the opportunity, not to hype.`;
-  const feeNote = `Route every transaction through ${cheap}, the cheapest chain ${p.name} runs on: about $${gas.toFixed(2)} per transaction in gas, roughly $${(gas * 14).toFixed(2)} for a full month of weekly activity.`;
+  const park = `Keep that same ${money(stake)} working-capital pool (the allocation above, not additional capital) in place for at least 6-8 weeks; at rank ${rank} the implied launch value is about ${money(value)}, so size the position to the opportunity, not to hype.`;
+  const feeNote = `Route every transaction through ${cheap}, the cheapest chain ${p.name} runs on: about $${gas.toFixed(2)} per transaction in gas, at roughly 14 transactions a month that is $${(gas * 14).toFixed(2)} a month, $${(gas * 28).toFixed(2)} over the 8-week plan.`;
   const cadence = `Repeat the core action weekly for 8+ weeks and vary amounts by 10-20% each time; steady, human-looking cadence is what snapshot-based airdrop screens reward. (Time: about 1 hour a week for 8 weeks.)`;
   const record = `Log every transaction hash, date and fee in a spreadsheet from day one; if ${p.name} opens a claim or a points programme later, that record is your proof and your checklist. (Time: 5 minutes after each session.)`;
   const byCategory: Record<string, string[]> = {
@@ -562,7 +572,7 @@ function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): F
     ],
     'Risk Curators': [
       `Allocate about ${money(stake)} through one of ${p.name}'s curated vaults on ${cheap} and keep it there 6+ weeks; curator vaults reward deposit tenure.`,
-      `Split a second, smaller deposit across a second curator on ${p.name} to show deliberate, diversified use rather than a single mercenary deposit.`,
+      `Split part of that same pool into a second, smaller deposit with a second curator on ${p.name} to show deliberate, diversified use rather than a single mercenary deposit.`,
     ],
     Derivatives: [
       `Trade perps on ${p.name} with small size: open and close 2-3 positions a week totalling about ${money(stake)} of volume, keeping fees near $${(gas * 6).toFixed(2)} a week.`,
@@ -590,7 +600,7 @@ function farmSteps(p: Protocol, rank: number, value: number, econ: Economics): F
     capital: stake,
     gasTotal: Math.round(gasTotal * 100) / 100,
     net: Math.round(net),
-    perHour: Math.round(net / 8),
+    perHour: Math.round((net / 8) * 10) / 10,
   };
 }
 
@@ -661,7 +671,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     const age = ageDays(p);
     const propensity = propensityFor(propensityFit, p);
     const expected = Math.max(1, Math.round(rounded * propensity));
-    const verdict = verdictFor(propensity, expected);
+    const verdict = verdictFor(propensity, expected, planNetUsd(p, expected));
     const plan = farmSteps(p, rank, rounded, { propensity, expectedUsd: expected, verdict });
     const steps = plan.steps;
     const odds = peerOdds(propensityFit, p);
