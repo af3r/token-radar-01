@@ -88,7 +88,10 @@ age-band × category cell, shrunk toward the age-band rate with a
 pseudo-count of 10 so a two-protocol cell cannot shout, clamped to
 [0.02, 0.95]; unknown age falls back to the overall launched share.
 **Expected value** = implied value × index. The **verdict** is Farm when
-expected value ≥ $8M and index ≥ 30%, Watch when expected ≥ $1.5M or
+expected value ≥ $8M, index ≥ 30% and the farm plan's net per wallet
+(5% allocation / 20,000 wallets, minus 28 transactions of gas on the
+cheapest chain) is positive — an Ethereum-only protocol whose gas bill
+eats the per-wallet share stays Watch. Watch when expected ≥ $1.5M or
 index ≥ 45%, else Track (this board: 21 Farm, 131 Watch, 34 Track). The
 index never moves the ranking key; it only labels rows and can be sorted on.
 
@@ -109,7 +112,8 @@ Every farm plan ends with a verdict step that nets the economics to the
 dollar under assumptions stated in the step itself: a 5% community
 allocation of the expected launch value, shared by 20,000 qualifying
 wallets, minus the plan's gas on the protocol's cheapest chain (~14
-transactions a month for two months), over ~8 hours of weekly upkeep. The
+transactions a month for two months), over ~8 hours of upkeep in total
+(about 1 hour a week for 8 weeks). The
 step names its own sensitivity (halve the wallet count and the per-wallet
 figure doubles). It is a sizing guide, not a promise; the 5% and 20,000 are
 deliberately plain, round, and visible so a reader can substitute their own.

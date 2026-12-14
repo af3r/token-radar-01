@@ -14,7 +14,7 @@ fitted scale power law (market cap grows far slower than TVL; the linear
 variant is ~10 points worse held out) with shrunk category residual
 effects. Constants come from a 130,000-configuration sweep scored on
 held-out splits; pooled held-out median error is 79.7%. The factor
-ablation is published on the board itself, and a
+ablation is published in `MODEL.md`, and a
 second layer adds a launch-propensity index — the launched share of
 similar-age, same-category protocols — so every row carries an expected
 value and a Farm / Watch / Track verdict next to its rank range. The values
@@ -25,7 +25,7 @@ are a ranking, not a price target.
 offline `dashboard/` (the ranked board first, with peer-odds and
 Farm / Watch / Track verdicts; a launched-peers tab separating live tokens
 and checking the model against them; per-protocol detail views with costed
-farm plans; then the evidence: validation, ablation, peer-odds bands),
+farm plans; then the evidence: validation and peer-odds bands),
 and generates `dossier.json` with the official `vendor/makefun-board.ts`.
 Every one of the 758 snapshot protocols is accounted for on the board,
 including the ones screened out and why. See `MODEL.md` for the model,
