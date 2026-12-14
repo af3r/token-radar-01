@@ -85,6 +85,8 @@ export interface Breakdown {
   peers: number;
   growth: number;
   maturity: number;
+  size_curve_usd: number;
+  category_effect: number;
   age_days: number | null;
   change_7d: number | null;
   low_usd: number;
@@ -654,7 +656,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   chosen.forEach(({ p, value }, i) => {
     const rank = i + 1;
     const rounded = Math.max(1, Math.round(value));
-    const { peers: n } = effectFor(fit, p.category);
+    const { peers: n, effect: categoryEffect } = effectFor(fit, p.category);
     const multiple = value / p.tvl_usd; // effective mcap/TVL at this row's scale
     const age = ageDays(p);
     const propensity = propensityFor(propensityFit, p);
@@ -683,6 +685,10 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
         peers: n,
         growth: Math.round(growthFactor(p.change_7d) * 1000) / 1000,
         maturity: Math.round(maturityFactor(age) * 1000) / 1000,
+        // Attribution for the detail view: implied = size curve x category
+        // effect x growth x maturity, each factor from the same fit.
+        size_curve_usd: Math.round(fit.scale * Math.pow(p.tvl_usd, TVL_EXPONENT)),
+        category_effect: Math.round(categoryEffect * 1000) / 1000,
         age_days: age,
         change_7d: p.change_7d,
         low_usd: Math.max(1, Math.round(rounded / band)),
