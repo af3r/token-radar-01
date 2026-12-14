@@ -39,9 +39,16 @@
       <option value="Watch">Watch</option>
       <option value="Track">Track</option>
     </select>
+    <select id="capital" aria-label="Farm capital">
+      <option value="">Any farm capital</option>
+      <option value="500">Capital &le; $500</option>
+      <option value="1000">Capital &le; $1,000</option>
+      <option value="2000">Capital &le; $2,000</option>
+    </select>
     <select id="sort" aria-label="Sort">
       <option value="rank">Sort: implied value</option>
       <option value="expected">Sort: expected value</option>
+      <option value="perhour">Sort: plan net $/h</option>
       <option value="propensity">Sort: propensity index</option>
       <option value="tvl">Sort: TVL</option>
       <option value="change">Sort: 7-day change</option>
@@ -50,6 +57,7 @@
     <label class="chk"><input id="watchonly" type="checkbox"> Official watchlist only</label>
   </div>
   <p class="board-note" id="board-note"></p>
+  <p class="chips" id="chips"></p>
   <div class="tablewrap">
     <table id="board">
       <thead id="board-head"></thead>

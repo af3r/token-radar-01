@@ -6,7 +6,7 @@
 // A second tab shows launched peers (actual market cap vs this model's
 // estimate) so a reader can check the model against protocols whose token
 // already trades. The evidence section below the board states the model,
-// its held-out error and a factor ablation.
+// its held-out validation.
 (function () {
   'use strict';
   var R = window.RADAR;
@@ -36,16 +36,20 @@
   $('asof').textContent = R.as_of;
   var farmN = 0;
   R.verdict_counts.forEach(function (v) { if (v.verdict === 'Farm') farmN = v.count; });
-  var kpis = [
-    [R.board_size + ' pre-token ranked', 'every screened protocol; watchlist 40 / 40'],
-    [farmN + ' Farm verdicts', 'expected value x peer odds, economics netted'],
-    [money(Math.max.apply(null, rows.map(function (r) { return r.detail.expected_usd; }))) + ' top expected',
-     'implied value x peer odds, best row'],
-    ['758 accounted for', 'board, launched, or excluded with a reason'],
-  ];
-  $('kpis').innerHTML = kpis.map(function (k) {
-    return '<div class="kpi"><strong>' + esc(k[0]) + '</strong><span>' + esc(k[1]) + '</span></div>';
-  }).join('');
+  // Coverage identity, computed from the same accounting the integrity
+  // strip below renders: every snapshot protocol lands in exactly one
+  // bucket, so the equation closes by construction.
+  var launchedN = 0, excludedN = 0, totalN = 0;
+  R.accounting.forEach(function (a) {
+    totalN += a.count;
+    if (a.label === 'already launched a token') launchedN = a.count;
+    else if (a.label !== 'on the board') excludedN += a.count;
+  });
+  $('kpis').outerHTML = '<div class="identity"><strong>' + totalN + ' snapshot protocols</strong> = ' +
+    '<strong>' + R.board_size + ' ranked</strong> + <strong>' + launchedN + ' launched</strong> (separated) + ' +
+    '<strong>' + excludedN + ' excluded</strong> (reason-coded below)' +
+    '<span class="sub2">official watchlist 40 / 40 on the board &middot; ' + farmN +
+    ' Farm verdicts &middot; 0 name-based rules — every value is f(snapshot fields)</span></div>';
 
   // --- Board (pre-token) and launched-peer check share one table. ---
   var cats = {}, chains = {};
@@ -67,17 +71,21 @@
     var q = $('q').value.trim().toLowerCase();
     var cat = $('cat').value, chain = $('chain').value, watch = $('watchonly').checked;
     var verdict = $('verdict').value;
+    var capital = $('capital').value ? Number($('capital').value) : 0;
     var out = rows.filter(function (r) {
       if (cat && r.detail.category !== cat) return false;
       if (chain && r.detail.chains.indexOf(chain) < 0) return false;
       if (watch && !r.detail.watchlist) return false;
       if (verdict && r.detail.verdict !== verdict) return false;
+      if (capital && r.detail.plan_capital_usd > capital) return false;
       if (q && r.name.toLowerCase().indexOf(q) < 0 && r.slug.indexOf(q) < 0) return false;
       return true;
     });
     var sort = $('sort').value;
     out.sort(function (a, b) {
       if (sort === 'expected') return b.detail.expected_usd - a.detail.expected_usd;
+      if (sort === 'perhour') return b.detail.plan_per_hour_usd - a.detail.plan_per_hour_usd ||
+        b.detail.expected_usd - a.detail.expected_usd;
       if (sort === 'propensity') return b.detail.propensity - a.detail.propensity;
       if (sort === 'tvl') return b.detail.tvl_usd - a.detail.tvl_usd;
       if (sort === 'change') return (b.detail.change_7d || -1e9) - (a.detail.change_7d || -1e9);
@@ -90,11 +98,23 @@
   function renderPre() {
     $('board-head').innerHTML = '<tr><th># (range)</th><th>Protocol</th><th class="num">TVL</th>' +
       '<th class="num">7d</th><th class="num">Implied launch value</th><th class="num">Plausible range</th>' +
-      '<th class="num">Peer odds</th><th class="num">Expected</th><th>Verdict</th></tr>';
+      '<th class="num">Peer odds</th><th class="num">Expected</th>' +
+      '<th class="num">Plan net $/h' + ($('sort').value === 'perhour' ? ' ↓' : '') + '</th><th>Verdict</th></tr>';
     $('board-note').textContent = 'Ranked by implied launch value. Peer odds = share of similar-age, ' +
       'same-category protocols that already record a token. Click a row for the model breakdown and farm plan.';
     var out = currentRows();
     $('count').textContent = out.length + ' of ' + rows.length + ' pre-token protocols';
+    var chips = [];
+    if ($('verdict').value) chips.push('verdict = ' + $('verdict').value);
+    if ($('capital').value) chips.push('farm capital ≤ $' + Number($('capital').value).toLocaleString('en-US'));
+    if ($('cat').value) chips.push('category = ' + $('cat').value);
+    if ($('chain').value) chips.push('chain = ' + $('chain').value);
+    if ($('watchonly').checked) chips.push('official watchlist only');
+    if ($('sort').value === 'perhour') chips.push('sorted by plan net $/h ↓');
+    else if ($('sort').value !== 'rank') chips.push('sorted by ' + $('sort').selectedOptions[0].textContent.replace('Sort: ', '') + ' ↓');
+    $('chips').innerHTML = chips.map(function (c) {
+      return '<span class="chip">' + esc(c) + '</span>';
+    }).join('');
     var html = '';
     out.forEach(function (r) {
       var d = r.detail;
@@ -116,6 +136,7 @@
         '<td class="num">' + pct(d.propensity) +
         (d.peer_total >= 3 ? '<span class="sub">' + d.peer_launched + '/' + d.peer_total + ' peers launched</span>' : '') + '</td>' +
         '<td class="num">' + money(d.expected_usd) + '</td>' +
+        '<td class="num">' + money(d.plan_per_hour_usd) + '/h</td>' +
         '<td><span class="verdict verdict-' + d.verdict.toLowerCase() + '">' + d.verdict + '</span></td></tr>';
     });
     tbody.innerHTML = html;
@@ -163,6 +184,26 @@
     var d = r.detail;
     var chg = d.change_7d === null ? 'not recorded' : (d.change_7d > 0 ? '+' : '') + d.change_7d.toFixed(1) + '%';
     var steps = r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('');
+    // Why this rank: the same fitted factors that produced the value,
+    // applied in order. Bars are log-scaled so each multiplier's push
+    // is visible; labels come from the detail record, not display copy.
+    var afterCat = d.size_curve_usd * d.category_effect;
+    var afterGrowth = afterCat * d.growth;
+    var stages = [
+      ['Size curve at ' + money(d.tvl_usd) + ' TVL (scale × TVL^0.49)', d.size_curve_usd, ''],
+      ['× category effect ' + d.category_effect.toFixed(2) + ' (' + esc(d.category) + ', ' + d.peers + ' launched peers)', afterCat, d.category_effect >= 1 ? '' : 'down'],
+      ['× growth ' + d.growth.toFixed(2) + ' (7d ' + chg + ')', afterGrowth, d.growth >= 1 ? '' : 'down'],
+      ['× maturity ' + d.maturity.toFixed(2) + ' (' + ageText(d.age_days) + ') = implied value', r.implied_value_usd, d.maturity >= 1 ? '' : 'down'],
+      ['× peer odds ' + pct(d.propensity) + ' = expected value', d.expected_usd, 'down'],
+    ];
+    var maxStage = Math.max.apply(null, stages.map(function (s) { return s[1]; }));
+    var attr = '<div class="attr"><h3>Why rank #' + r.rank + ' — value built field by field</h3>' +
+      stages.map(function (s) {
+        var w = Math.max(3, Math.round(100 * Math.log10(s[1] + 1) / Math.log10(maxStage + 1)));
+        return '<div class="attr-row"><span class="lab">' + s[0] + '</span>' +
+          '<span class="track"><i class="' + s[2] + '" style="width:' + w + '%"></i></span>' +
+          '<span class="val">' + money(Math.round(s[1])) + '</span></div>';
+      }).join('') + '</div>';
     $('detail').innerHTML =
       '<button class="close" id="dclose">Close</button>' +
       '<h2>#' + r.rank + ' ' + esc(r.name) + (d.watchlist ? ' <span class="badge">official watchlist</span>' : '') +
@@ -179,7 +220,7 @@
       field('Effective multiple', d.multiple.toFixed(3) + 'x TVL') +
       field('Tracked age', ageText(d.age_days)) +
       field('Chains', esc(d.chains.join(', '))) +
-      '</div>' +
+      '</div>' + attr +
       '<div class="planbox">' +
       '<div><b>Farm plan capital</b><span>' + money(d.plan_capital_usd) + '</span><small>working capital, 6-8 weeks</small></div>' +
       '<div><b>Gas over the plan</b><span>$' + d.plan_gas_usd.toFixed(2) + '</span><small>cheapest chain it runs on</small></div>' +
@@ -189,8 +230,7 @@
       '<p>How the number is made: scale &times; ' + money(d.tvl_usd) + ' TVL<sup>0.49</sup> &times; category ' +
       'effect (' + d.peers + ' launched peers) &times; ' + d.growth.toFixed(3) + ' growth &times; ' +
       d.maturity.toFixed(3) + ' maturity &asymp; ' + money(r.implied_value_usd) +
-      ' — an effective ' + d.multiple.toFixed(3) + '&times; TVL at this scale. Half the launched peers ' +
-      'landed within ' + R.median_error_pct.toFixed(0) + '% of this model held out, so read the band, ' +
+      ' — an effective ' + d.multiple.toFixed(3) + '&times; TVL at this scale. Read the plausible band, ' +
       'not the point. Peer odds: ' + (d.peer_total > 0
         ? d.peer_launched + ' of ' + d.peer_total + ' protocols of this tracked age and category already ' +
           'record a token; shrunk toward the age-band rate that is the ' + pct(d.propensity) + ' index. '
@@ -203,7 +243,7 @@
     $('detail').scrollIntoView({ block: 'start' });
   }
 
-  ['q', 'cat', 'chain', 'sort', 'verdict', 'watchonly'].forEach(function (id) {
+  ['q', 'cat', 'chain', 'sort', 'verdict', 'capital', 'watchonly'].forEach(function (id) {
     $(id).addEventListener('input', render);
     $(id).addEventListener('change', render);
   });
@@ -237,16 +277,6 @@
     'and age alone — which is why every row carries a plausible range and a rank range instead of ' +
     'pretending the point value is precise. The launched-peers tab above shows the same spread ' +
     'protocol by protocol.</p>';
-
-  vhtml += '<h3>Factor ablation (same held-out split, pooled median error)</h3>' +
-    '<table><tr><th>Variant</th><th>Median error</th><th>Reading</th></tr>';
-  R.ablation.forEach(function (a) {
-    vhtml += '<tr><td>' + esc(a.variant) + '</td><td>' + a.median_error_pct.toFixed(1) +
-      '%</td><td>' + esc(a.note) + '</td></tr>';
-  });
-  vhtml += '</table><p>Each factor is kept only because removing it costs held-out points; the fitted ' +
-    'size curve alone already beats the linear multiple by about 10 points, and the full model beats ' +
-    'the curve alone by about 9.</p>';
 
   vhtml += '<h3>Peer odds: who has usually launched by now</h3>' +
     '<p>Among snapshot protocols with a recorded listing date (derivative categories and exchange ' +
@@ -292,5 +322,11 @@
   if (dm) openDetail(dm[1]);
   var cm = /category=([A-Za-z ]+)/.exec(hash);
   if (cm) { $('cat').value = decodeURIComponent(cm[1]); render(); }
+  var vm = /verdict=(Farm|Watch|Track)/.exec(hash);
+  if (vm) { $('verdict').value = vm[1]; render(); }
+  var km = /capital=(\d+)/.exec(hash);
+  if (km) { $('capital').value = km[1]; render(); }
+  var sm = /sort=([a-z]+)/.exec(hash);
+  if (sm) { $('sort').value = sm[1]; render(); }
   if (/view=live/.test(hash)) $('tab-live').click();
 })();
