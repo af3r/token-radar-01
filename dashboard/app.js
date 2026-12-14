@@ -100,8 +100,14 @@
       '<th class="num">7d</th><th class="num">Implied launch value</th><th class="num">Plausible range</th>' +
       '<th class="num">Peer odds</th><th class="num">Expected</th>' +
       '<th class="num">Plan net $/h' + ($('sort').value === 'perhour' ? ' ↓' : '') + '</th><th>Verdict</th></tr>';
-    $('board-note').textContent = 'Ranked by implied launch value. Peer odds = share of similar-age, ' +
-      'same-category protocols that already record a token. Click a row for the model breakdown and farm plan.';
+    var sortNote = { rank: 'Ranked by implied launch value', expected: 'Sorted by expected value (implied value × peer odds)',
+      perhour: 'Sorted by plan net $/h (net per wallet ÷ 8 upkeep hours); the # column still shows implied-value rank',
+      propensity: 'Sorted by peer-odds index', tvl: 'Sorted by TVL', change: 'Sorted by 7-day TVL change',
+      age: 'Sorted by tracked age' }[$('sort').value] || 'Ranked by implied launch value';
+    $('board-note').textContent = sortNote + '. Rank range = where the row lands when the board is re-ranked at its ' +
+      'plausible value band. Verdicts follow expected value and peer odds, not rank — so a Watch can outrank a Farm. ' +
+      'Peer odds = launched share of similar-age, same-category protocols, shrunk toward the age-band rate ' +
+      '(raw count under each index). Click a row for the breakdown.';
     var out = currentRows();
     $('count').textContent = out.length + ' of ' + rows.length + ' pre-token protocols';
     var chips = [];
@@ -134,9 +140,9 @@
         money(r.implied_value_usd) + '</strong></td>' +
         '<td class="num">' + money(d.low_usd) + ' – ' + money(d.high_usd) + '</td>' +
         '<td class="num">' + pct(d.propensity) +
-        (d.peer_total >= 3 ? '<span class="sub">' + d.peer_launched + '/' + d.peer_total + ' peers launched</span>' : '') + '</td>' +
+        (d.peer_total >= 3 ? '<span class="sub">raw ' + d.peer_launched + '/' + d.peer_total + ' launched</span>' : '') + '</td>' +
         '<td class="num">' + money(d.expected_usd) + '</td>' +
-        '<td class="num">' + money(d.plan_per_hour_usd) + '/h</td>' +
+        '<td class="num">$' + d.plan_per_hour_usd.toFixed(1) + '/h</td>' +
         '<td><span class="verdict verdict-' + d.verdict.toLowerCase() + '">' + d.verdict + '</span></td></tr>';
     });
     tbody.innerHTML = html;
@@ -191,10 +197,10 @@
     var afterGrowth = afterCat * d.growth;
     var stages = [
       ['Size curve at ' + money(d.tvl_usd) + ' TVL (scale × TVL^0.49)', d.size_curve_usd, ''],
-      ['× category effect ' + d.category_effect.toFixed(2) + ' (' + esc(d.category) + ', ' + d.peers + ' launched peers)', afterCat, d.category_effect >= 1 ? '' : 'down'],
-      ['× growth ' + d.growth.toFixed(2) + ' (7d ' + chg + ')', afterGrowth, d.growth >= 1 ? '' : 'down'],
-      ['× maturity ' + d.maturity.toFixed(2) + ' (' + ageText(d.age_days) + ') = implied value', r.implied_value_usd, d.maturity >= 1 ? '' : 'down'],
-      ['× peer odds ' + pct(d.propensity) + ' = expected value', d.expected_usd, 'down'],
+      ['× category effect ' + d.category_effect.toFixed(3) + ' (' + esc(d.category) + ', fitted on ' + d.peers + (d.peers === 1 ? ' launched peer' : ' launched peers') + ')', afterCat, d.category_effect >= 1 ? '' : 'down'],
+      ['× growth ' + d.growth.toFixed(3) + ' (7d ' + chg + ')', afterGrowth, d.growth >= 1 ? '' : 'down'],
+      ['× maturity ' + d.maturity.toFixed(3) + ' (' + ageText(d.age_days) + ') = implied value', r.implied_value_usd, d.maturity >= 1 ? '' : 'down'],
+      ['× peer odds ' + (d.propensity * 100).toFixed(1) + '% = expected value', d.expected_usd, 'down'],
     ];
     var maxStage = Math.max.apply(null, stages.map(function (s) { return s[1]; }));
     var attr = '<div class="attr"><h3>Why rank #' + r.rank + ' — value built field by field</h3>' +
@@ -212,30 +218,30 @@
       field('Implied launch value', money(r.implied_value_usd)) +
       field('Plausible range', money(d.low_usd) + ' – ' + money(d.high_usd)) +
       field('Rank range', '#' + d.rank_lo + ' – #' + d.rank_hi) +
-      field('Peer odds (launched share)', pct(d.propensity) +
-        (d.peer_total > 0 ? ' (' + d.peer_launched + ' of ' + d.peer_total + ' similar peers)' : '')) +
+      field('Peer odds (shrunk index)', (d.propensity * 100).toFixed(1) + '%' +
+        (d.peer_total > 0 ? ' (raw ' + d.peer_launched + ' of ' + d.peer_total + ' similar peers launched)' : '')) +
       field('Expected value', money(d.expected_usd)) +
       field('TVL', money(d.tvl_usd) + ' (7d ' + chg + ')') +
-      field('Category', esc(d.category) + ' (' + d.peers + ' launched peers)') +
+      field('Category', esc(d.category) + ' (effect fitted on ' + d.peers + (d.peers === 1 ? ' launched peer' : ' launched peers') + ')') +
       field('Effective multiple', d.multiple.toFixed(3) + 'x TVL') +
       field('Tracked age', ageText(d.age_days)) +
       field('Chains', esc(d.chains.join(', '))) +
       '</div>' + attr +
       '<div class="planbox">' +
-      '<div><b>Farm plan capital</b><span>' + money(d.plan_capital_usd) + '</span><small>working capital, 6-8 weeks</small></div>' +
-      '<div><b>Gas over the plan</b><span>$' + d.plan_gas_usd.toFixed(2) + '</span><small>cheapest chain it runs on</small></div>' +
-      '<div><b>Net per wallet (stated assumptions)</b><span>' + money(d.plan_net_usd) + '</span><small>5% allocation / 20,000 wallets</small></div>' +
-      '<div><b>Net per hour</b><span>' + money(d.plan_per_hour_usd) + '/h</span><small>~8 hours of weekly upkeep</small></div>' +
+      '<div><b>Farm plan capital</b><span>' + money(d.plan_capital_usd) + '</span><small>one working-capital pool, 6-8 weeks</small></div>' +
+      '<div><b>Gas over the plan</b><span>$' + d.plan_gas_usd.toFixed(2) + '</span><small>28 transactions × $' + (d.plan_gas_usd / 28).toFixed(2) + ' on its cheapest chain</small></div>' +
+      '<div><b>Net per wallet (stated assumptions)</b><span>' + money(d.plan_net_usd) + '</span><small>5% of expected ÷ 20,000 wallets, minus gas</small></div>' +
+      '<div><b>Net per hour</b><span>$' + d.plan_per_hour_usd.toFixed(1) + '/h</span><small>net ÷ 8 h total (~1 h/week × 8 weeks)</small></div>' +
       '</div>' +
       '<p>How the number is made: scale &times; ' + money(d.tvl_usd) + ' TVL<sup>0.49</sup> &times; category ' +
-      'effect (' + d.peers + ' launched peers) &times; ' + d.growth.toFixed(3) + ' growth &times; ' +
+      'effect (fitted on ' + d.peers + (d.peers === 1 ? ' launched peer' : ' launched peers') + ') &times; ' + d.growth.toFixed(3) + ' growth &times; ' +
       d.maturity.toFixed(3) + ' maturity &asymp; ' + money(r.implied_value_usd) +
       ' — an effective ' + d.multiple.toFixed(3) + '&times; TVL at this scale. Read the plausible band, ' +
       'not the point. Peer odds: ' + (d.peer_total > 0
         ? d.peer_launched + ' of ' + d.peer_total + ' protocols of this tracked age and category already ' +
-          'record a token; shrunk toward the age-band rate that is the ' + pct(d.propensity) + ' index. '
+          'record a token; shrunk toward the age-band rate that is the ' + (d.propensity * 100).toFixed(1) + '% index. '
         : 'the ' + pct(d.propensity) + ' index is the age-band launched share. ') +
-      'Expected value ' + money(r.implied_value_usd) + ' &times; ' + pct(d.propensity) + ' &asymp; ' +
+      'Expected value ' + money(r.implied_value_usd) + ' &times; ' + (d.propensity * 100).toFixed(1) + '% &asymp; ' +
       money(d.expected_usd) + ' earns the <strong>' + d.verdict + '</strong> verdict.</p>' +
       '<h3>Farm plan — concrete steps, costed</h3><ol>' + steps + '</ol>';
     $('detail').classList.remove('hidden');
@@ -255,7 +261,7 @@
     '&times; maturity</strong>, fitted on the snapshot&rsquo;s 128 launched peers (protocols with a ' +
     'recorded market cap). Market cap grows far slower than TVL — the log-log slope of mcap/TVL on TVL ' +
     'is &minus;0.478 — so value follows a fitted <em>size curve</em>, not a linear multiple: the linear ' +
-    'variant is about 10 points worse held out (ablation below). The category effect is the median log ' +
+    'variant is about 10 points worse held out (factor ablation in MODEL.md). The category effect is the median log ' +
     'residual of launched peers in the same category, shrunk toward zero so thin categories cannot ' +
     'shout. Growth is <em>1 + 0.82&middot;tanh(7-day TVL change / 29)</em>; maturity is a hump over ' +
     'tracked age peaking near 1,460 days (too new: no track record; too old without a token: usually ' +
@@ -293,7 +299,8 @@
     'cross-sectional index, not a life-table probability: the snapshot records no launch dates. ' +
     'Fitted on one half of the universe and checked on the other, the worst age-band deviation was ' +
     R.propensity_holdout_max_deviation_pp.toFixed(1) + ' percentage points. Verdicts: <strong>Farm</strong> ' +
-    'at $8M+ expected value with 30%+ peer odds, <strong>Watch</strong> at $1.5M+ expected or 45%+ odds, ' +
+    'at $8M+ expected value with 30%+ peer odds and a positive net per wallet after plan gas, ' +
+    '<strong>Watch</strong> at $1.5M+ expected or 45%+ odds, ' +
     'else <strong>Track</strong> — this board: ' + (vc.Farm || 0) + ' Farm, ' + (vc.Watch || 0) +
     ' Watch, ' + (vc.Track || 0) + ' Track.</p>';
   $('validation').innerHTML = vhtml;
@@ -326,6 +333,7 @@
   if (vm) { $('verdict').value = vm[1]; render(); }
   var km = /capital=(\d+)/.exec(hash);
   if (km) { $('capital').value = km[1]; render(); }
+  if (/watch=1/.test(hash)) { $('watchonly').checked = true; render(); }
   var sm = /sort=([a-z]+)/.exec(hash);
   if (sm) { $('sort').value = sm[1]; render(); }
   if (/view=live/.test(hash)) $('tab-live').click();
